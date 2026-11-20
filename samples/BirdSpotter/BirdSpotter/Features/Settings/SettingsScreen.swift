@@ -324,6 +324,9 @@ private func setupNotice(
       AsyncThrowingStream { $0.finish() }
     }
     func access(_ permission: GlassesPermission) async -> GlassesAccess { .unknown }
+
+    func openFirmwareUpdate() async throws {}
+    func openDATGlassesAppUpdate() async throws {}
   }
 
   return NavigationStack {

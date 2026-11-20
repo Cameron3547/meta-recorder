@@ -30,15 +30,18 @@ let wearables = Wearables.shared
 let deviceSelector = AutoDeviceSelector(wearables: wearables)
 // Or for a specific device: SpecificDeviceSelector(device: deviceId)
 let deviceSession = try wearables.createSession(deviceSelector: deviceSelector)
+let states = deviceSession.stateStream()
 try deviceSession.start()
 
 // Wait for the device session to reach the started state
-for await state in deviceSession.stateStream() {
+for await state in states {
     if state == .started { break }
 }
 ```
 
 ## Adding a Camera
+
+Camera streaming runs over Wi-Fi, so the app needs the Hotspot Configuration capability and these `Info.plist` entries: a non-empty `NSLocalNetworkUsageDescription` and `_bonjour._tcp` in `NSBonjourServices`. Without the entries, the stream fails with `StreamError.deviceNotConnected`.
 
 Once the `DeviceSession` is started, add the `Camera` capability and stream through `camera.stream`.
 
@@ -79,8 +82,6 @@ let stream = camera.stream
 
 `frameRate` is a `UInt`. Valid values: `2`, `7`, `15`, `24`, `30` FPS.
 
-Lower resolution and frame rate yield higher visual quality due to less Bluetooth compression.
-
 ### Codec options
 
 `VideoCodec` has two cases:
@@ -100,12 +101,16 @@ let stateToken = stream.statePublisher.listen { state in
         switch state {
         case .streaming:
             // Stream is active, frames are flowing
+            break
         case .waitingForDevice:
             // Waiting for glasses to connect
+            break
         case .stopped:
             // Stream ended — release resources
+            break
         case .paused:
             // Temporarily suspended — keep connection, wait
+            break
         default:
             break
         }
@@ -189,7 +194,7 @@ if !started {
 
 ## Bandwidth and quality
 
-Resolution and frame rate are constrained by Bluetooth Classic bandwidth. The SDK automatically reduces quality when bandwidth is limited:
+Resolution and frame rate are constrained by the bandwidth between the phone and the glasses. The SDK automatically reduces quality when bandwidth is limited:
 1. First lowers resolution (e.g., High → Medium)
 2. Then reduces frame rate (e.g., 30 → 24), never below 15 FPS
 

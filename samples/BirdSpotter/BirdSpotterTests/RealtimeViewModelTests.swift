@@ -203,6 +203,20 @@ struct RealtimeViewModelTests {
     #expect(RealtimeUiState().withoutGlassesEars().sourceNotice == nil)
   }
 
+  @Test func withoutGlassesEars_forAMissingMicrophoneGrant_pointsAtTheGrant() {
+    // The one loss the wearer can fix, so it is named rather than put down to the link.
+    let state = requestedRun().applying(.started).withoutGlassesEars(microphoneDenied: true)
+
+    #expect(state.sourceNotice?.contains("Settings → Meta AI Glasses") == true)
+    #expect(!state.isSourceLinking)
+  }
+
+  @Test func withoutGlassesEars_withTheGrantInHand_doesNotBlameIt() {
+    let state = requestedRun().applying(.started).withoutGlassesEars(microphoneDenied: false)
+
+    #expect(state.sourceNotice?.contains("Meta AI Glasses") == false)
+  }
+
   /// A screen that has asked for the glasses and is waiting on the crossing.
   private func requestedRun() -> RealtimeUiState {
     var state = RealtimeUiState()
@@ -467,6 +481,93 @@ struct RealtimeViewModelTests {
     await Self.settle(until: model.uiState.glassesBattery == nil)
     #expect(model.uiState.glassesBattery == nil)
     #expect(!model.uiState.isGlassesAvailable)
+  }
+
+  // MARK: - Update prompts
+
+  @Test func firmwareUpdateFlag_followsCompatibilityEvenWhenThePairIsNotReachable() async {
+    // The flag must not wait for reachability.
+    let glasses = FakeReachableGlassesSession()
+    let model = viewModel(audio: FakeAudioSource(), glassesSession: glasses)
+
+    let observing = Task { await model.observeGlasses() }
+    defer { observing.cancel() }
+    await Self.settle(until: glasses.isListening)
+
+    glasses.report(
+      GlassesDeviceInfo(name: "Ray-Ban", isAvailable: false, compatibility: .deviceUpdateRequired)
+    )
+    await Self.settle(until: model.uiState.requiresFirmwareUpdate)
+    #expect(model.uiState.requiresFirmwareUpdate)
+    #expect(model.uiState.isUpdateRequired)
+
+    glasses.report(
+      GlassesDeviceInfo(name: "Ray-Ban", isAvailable: false, compatibility: .sdkUpdateRequired)
+    )
+    await Self.settle(until: !model.uiState.requiresFirmwareUpdate)
+    #expect(!model.uiState.requiresFirmwareUpdate)
+    #expect(!model.uiState.isUpdateRequired)
+
+    glasses.report(
+      GlassesDeviceInfo(name: "Ray-Ban", isAvailable: true, compatibility: .compatible)
+    )
+    await Self.settle(until: !model.uiState.requiresFirmwareUpdate)
+    #expect(!model.uiState.requiresFirmwareUpdate)
+  }
+
+  @Test func datAppUpdateFlag_setWhenTheSessionFailsForAGlassesAppUpdate() async {
+    let glasses = FakeReachableGlassesSession()
+    glasses.accessAnswer = .granted
+    glasses.sessionFailure = GlassesError.glassesUpdateRequired
+    let model = viewModel(audio: FakeAudioSource(), glassesSession: glasses)
+
+    model.startOnGlasses()
+    let session = Task { await model.observeSession() }
+    defer { session.cancel() }
+    await Self.settle(until: glasses.isListening)
+
+    glasses.report(GlassesDeviceInfo(name: "Ray-Ban", isAvailable: true, compatibility: .compatible))
+
+    await Self.settle(until: model.uiState.isDATAppUpdateRequired, within: .seconds(5))
+    #expect(model.uiState.isDATAppUpdateRequired)
+    #expect(model.uiState.isUpdateRequired)
+    #expect(model.uiState.sourceNotice?.contains("Meta AI app") == true)
+  }
+
+  @Test func openUpdateIntents_recordTheCallAndSurfaceALaunchFailure() async {
+    let glasses = FakeReachableGlassesSession()
+    let model = viewModel(audio: FakeAudioSource(), glassesSession: glasses)
+
+    await model.openFirmwareUpdate()
+    #expect(glasses.firmwareOpens == 1)
+    #expect(glasses.datAppOpens == 0)
+    #expect(model.uiState.updateFailure == nil)
+    #expect(!model.uiState.isLaunchingUpdate)
+
+    await model.openDATGlassesAppUpdate()
+    #expect(glasses.datAppOpens == 1)
+    #expect(model.uiState.updateFailure == nil)
+    #expect(!model.uiState.isLaunchingUpdate)
+
+    glasses.openError = FakeUpdateLaunchError()
+    await model.openFirmwareUpdate()
+    #expect(glasses.firmwareOpens == 2)
+    #expect(model.uiState.updateFailure == "Meta AI is not installed")
+    #expect(!model.uiState.isLaunchingUpdate)
+
+    glasses.openError = nil
+    await model.openFirmwareUpdate()
+    #expect(model.uiState.updateFailure == nil)
+  }
+
+  @Test func updateRequired_isEitherFlag() {
+    var state = RealtimeUiState()
+    #expect(!state.isUpdateRequired)
+    state.requiresFirmwareUpdate = true
+    #expect(state.isUpdateRequired)
+    state.requiresFirmwareUpdate = false
+    state.isDATAppUpdateRequired = true
+    #expect(state.isUpdateRequired)
   }
 
   @Test func aPausedSessionCanStillBeHungUpOn() {
@@ -2252,6 +2353,13 @@ private struct FakeGlassesSession: GlassesSessionRepository {
   }
 
   func access(_ permission: GlassesPermission) async -> GlassesAccess { .unknown }
+
+  func openFirmwareUpdate() async throws {}
+  func openDATGlassesAppUpdate() async throws {}
+}
+
+private struct FakeUpdateLaunchError: Error, LocalizedError {
+  var errorDescription: String? { "Meta AI is not installed" }
 }
 
 /// Glasses that are registered, whose snapshots the test reports one at a time.
@@ -2266,6 +2374,17 @@ private struct FakeGlassesSession: GlassesSessionRepository {
 private final class FakeReachableGlassesSession: GlassesSessionRepository, @unchecked Sendable {
   private let lock = NSLock()
   private var devices: AsyncStream<GlassesDeviceInfo?>.Continuation?
+  private var firmwareUpdateCalls = 0
+  private var datAppUpdateCalls = 0
+
+  var firmwareOpens: Int { lock.withLock { firmwareUpdateCalls } }
+  var datAppOpens: Int { lock.withLock { datAppUpdateCalls } }
+
+  var openError: (any Error)?
+
+  var sessionFailure: (any Error) = GlassesError.notConnected
+
+  var accessAnswer: GlassesAccess = .unknown
 
   /// Whether the observer has subscribed yet — what a test waits on before reporting, since a
   /// snapshot with nobody listening is dropped by design.
@@ -2287,10 +2406,23 @@ private final class FakeReachableGlassesSession: GlassesSessionRepository, @unch
   }
 
   func sessionStream() -> AsyncThrowingStream<GlassesSessionState, Error> {
-    AsyncThrowingStream { $0.finish(throwing: GlassesError.notConnected) }
+    let failure = lock.withLock { sessionFailure }
+    return AsyncThrowingStream { $0.finish(throwing: failure) }
   }
 
-  func access(_ permission: GlassesPermission) async -> GlassesAccess { .unknown }
+  func access(_ permission: GlassesPermission) async -> GlassesAccess {
+    lock.withLock { accessAnswer }
+  }
+
+  func openFirmwareUpdate() async throws {
+    lock.withLock { firmwareUpdateCalls += 1 }
+    if let error = lock.withLock({ openError }) { throw error }
+  }
+
+  func openDATGlassesAppUpdate() async throws {
+    lock.withLock { datAppUpdateCalls += 1 }
+    if let error = lock.withLock({ openError }) { throw error }
+  }
 }
 
 /// Glasses that will take a session: registered, in reach, the grant read granted, and a
@@ -2312,6 +2444,9 @@ private struct FakeGrantedGlassesSession: GlassesSessionRepository {
   }
 
   func access(_ permission: GlassesPermission) async -> GlassesAccess { .granted }
+
+  func openFirmwareUpdate() async throws {}
+  func openDATGlassesAppUpdate() async throws {}
 }
 
 /// The camera half of ``FakeGlassesSession`` — a shutter with nothing behind it.

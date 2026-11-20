@@ -123,12 +123,11 @@ app-visible DAT debug events.
 - [ ] Bluetooth enabled on phone
 - [ ] Correct URL scheme configured in Info.plist, and `MWDAT` > `AppLinkURLScheme` matches it
 - [ ] URL callback handler forwards `metaWearablesAction` links to `Wearables.shared.handleUrl(_:)`
-- [ ] Background modes enabled (`processing`, `bluetooth-central`, `bluetooth-peripheral`, `external-accessory`)
-- [ ] `UISupportedExternalAccessoryProtocols` contains `com.meta.ar.wearable`
-- [ ] `NSBluetoothAlwaysUsageDescription`, `NSLocalNetworkUsageDescription`, and `NSBonjourServices` present
+- [ ] `bluetooth-central` in `UIBackgroundModes` and a non-empty `NSBluetoothAlwaysUsageDescription`
+- [ ] For camera streaming: a non-empty `NSLocalNetworkUsageDescription`, `_bonjour._tcp` in `NSBonjourServices`, and the Hotspot Configuration capability (`com.apple.developer.networking.HotspotConfiguration` in the app's entitlements)
 
 ## Links
 
 - [Known issues](https://wearables.developer.meta.com/docs/knownissues)
 - [Version dependencies](https://wearables.developer.meta.com/docs/version-dependencies)
-- [Troubleshooting discussions](https://github.com/facebook/meta-wearables-dat-ios/discussions)
+- [Troubleshooting discussions](https://github.com/meta/meta-wearables-dat-ios/discussions)

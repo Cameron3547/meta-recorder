@@ -1,6 +1,6 @@
 # Meta Wearables DAT SDK
 
-> Full API reference: https://wearables.developer.meta.com/llms.txt?full=true
+> API reference index (follow its links): https://wearables.developer.meta.com/llms.txt
 > DAT docs MCP: https://mcp.developer.meta.com/wearables
 > Developer docs: https://wearables.developer.meta.com/docs/develop/
 
@@ -17,7 +17,7 @@ The public SDK is organized into these modules:
 
 ## Swift Patterns
 
-- Use `async/await` for all SDK operations — the SDK is fully async
+- Use `async/await` for registration, permission, and URL-handling calls; `createSession`, `DeviceSession.start()`, `addCamera`, and `Stream.start()` are synchronous
 - Use `AsyncSequence` / publisher `.listen {}` for observing streams
 - Annotate UI-updating code with `@MainActor`
 - Never block the main thread with frame processing
@@ -125,7 +125,7 @@ Use `llms.txt` when your tool only supports static reference context.
 
 - [iOS API Reference](https://wearables.developer.meta.com/docs/reference/ios_swift/dat/latest)
 - [Developer Documentation](https://wearables.developer.meta.com/docs/develop/)
-- [GitHub Repository](https://github.com/facebook/meta-wearables-dat-ios)
+- [GitHub Repository](https://github.com/meta/meta-wearables-dat-ios)
 
 ## Dev environment tips
 
@@ -141,8 +141,8 @@ Set up the Meta Wearables Device Access Toolkit in an iOS app.
 ## Step 1: Add the SDK via Swift Package Manager
 
 1. In Xcode, select **File** > **Add Package Dependencies...**
-2. Enter `https://github.com/facebook/meta-wearables-dat-ios`
-3. Select a [version](https://github.com/facebook/meta-wearables-dat-ios/tags)
+2. Enter `https://github.com/meta/meta-wearables-dat-ios`
+3. Select a [version](https://github.com/meta/meta-wearables-dat-ios/tags)
 4. Add `MWDATCore` and `MWDATCamera` to your target
 
 ## Step 2: Configure Info.plist
@@ -178,20 +178,17 @@ Add these required entries to your `Info.plist`:
   <string>$(DEVELOPMENT_TEAM)</string>
 </dict>
 
-<!-- Background modes and transport permissions -->
+<!-- Background modes and Bluetooth LE access -->
 <key>UIBackgroundModes</key>
 <array>
   <string>processing</string>
   <string>bluetooth-central</string>
   <string>bluetooth-peripheral</string>
-  <string>external-accessory</string>
-</array>
-<key>UISupportedExternalAccessoryProtocols</key>
-<array>
-  <string>com.meta.ar.wearable</string>
 </array>
 <key>NSBluetoothAlwaysUsageDescription</key>
 <string>Needed to connect to Meta AI Glasses</string>
+
+<!-- Local network access for Wi-Fi camera streaming -->
 <key>NSLocalNetworkUsageDescription</key>
 <string>This lets your phone find and connect to your glasses over Wi-Fi.</string>
 <key>NSBonjourServices</key>
@@ -204,13 +201,20 @@ Replace `myexampleapp` with your app's URL scheme and keep `MWDAT` > `AppLinkURL
 
 `MetaAppID`, `ClientToken`, and `TeamID` come from build settings in the sample apps. With Developer Mode you can leave `MetaAppID` empty, set it to `0`, or leave the `$(META_APP_ID)` placeholder unexpanded; the SDK treats all three as "no app ID" and skips attestation. For production, set `MetaAppID` and `ClientToken` from your app in the [Wearables Developer Center](https://wearables.developer.meta.com/) and set `TeamID` to your Apple Developer Team ID (Xcode > Signing & Capabilities).
 
-The SDK moves traffic over more than one link type and checks Info.plist before it can use each one, so declare all of them:
+The SDK uses a connection only when Info.plist has that connection's entries:
 
-| Link | Required Info.plist entries |
-|------|-----------------------------|
-| Bluetooth LE | `bluetooth-central` and `bluetooth-peripheral` background modes, `NSBluetoothAlwaysUsageDescription` |
-| Bluetooth Classic (used by camera streaming) | `external-accessory` background mode, `UISupportedExternalAccessoryProtocols` containing `com.meta.ar.wearable` |
-| Wi-Fi (high bandwidth) | non-empty `NSLocalNetworkUsageDescription`, `NSBonjourServices` with `_bonjour._tcp` |
+| Connection | Required Info.plist entries | Used for |
+|------------|-----------------------------|----------|
+| Bluetooth LE | `bluetooth-central` background mode, non-empty `NSBluetoothAlwaysUsageDescription` | Session setup and control, and Display content |
+| Wi-Fi | non-empty `NSLocalNetworkUsageDescription`, `_bonjour._tcp` in `NSBonjourServices` | Camera streaming, including `capturePhoto(format:)` |
+
+With these entries, the camera stream runs over Wi-Fi and never over Bluetooth LE. Without the Wi-Fi entries, it fails with `StreamError.deviceNotConnected`. The SDK applies the same checks to MockDeviceKit devices.
+
+To stream over Wi-Fi, the phone joins a Wi-Fi network that the glasses host, so the app target also needs the Hotspot Configuration capability (`com.apple.developer.networking.HotspotConfiguration`). Add it under Signing & Capabilities in Xcode, which sets it to `true` in the target's `.entitlements` file, as in `CameraAccess`. If the user denies Local Network access or declines to join the glasses' network, the camera stream fails with `StreamError.deviceNotConnected` and the session continues over Bluetooth LE.
+
+Match `CameraAccess` by also enabling Access Wi-Fi Information (`com.apple.developer.networking.wifi-info`) in the app's entitlements.
+
+Use Bluetooth LE + Wi-Fi by default. When migrating an existing app, remove `external-accessory` from `UIBackgroundModes` and remove `com.meta.ar.wearable` from `UISupportedExternalAccessoryProtocols` (remove the key if no protocols remain). Those entries enable the optional Bluetooth Classic path, not Bluetooth LE or Wi-Fi, and can cause App Review to request an MFi PPID that Meta cannot provide. Keep them only if you intentionally use Bluetooth Classic and can satisfy that requirement.
 
 Only add the `audio` background mode and `NSMicrophoneUsageDescription` if you record glasses-microphone audio, as `CameraAccess` does.
 
@@ -289,11 +293,18 @@ import MWDATCamera
 let wearables = Wearables.shared
 let deviceSelector = AutoDeviceSelector(wearables: wearables)
 let deviceSession = try wearables.createSession(deviceSelector: deviceSelector)
+let states = deviceSession.stateStream()
 try deviceSession.start()
 
 // Wait for the device session to reach the started state
-for await state in deviceSession.stateStream() {
+for await state in states {
     if state == .started { break }
+}
+
+// Check camera permission before adding the camera
+if try await wearables.checkPermissionStatus(.camera) != .granted {
+    // Confirm with the user, then:
+    guard try await wearables.requestPermission(.camera) == .granted else { return }
 }
 
 let config = StreamConfiguration(
@@ -456,7 +467,7 @@ class MockDeviceKitTestCase: XCTestCase {
     }
 
     override func tearDown() async throws {
-        MockDeviceKit.shared.disable()
+        await MockDeviceKit.shared.disable()
         mockDevice = nil
         cameraKit = nil
         try await super.tearDown()
@@ -513,15 +524,18 @@ let wearables = Wearables.shared
 let deviceSelector = AutoDeviceSelector(wearables: wearables)
 // Or for a specific device: SpecificDeviceSelector(device: deviceId)
 let deviceSession = try wearables.createSession(deviceSelector: deviceSelector)
+let states = deviceSession.stateStream()
 try deviceSession.start()
 
 // Wait for the device session to reach the started state
-for await state in deviceSession.stateStream() {
+for await state in states {
     if state == .started { break }
 }
 ```
 
 ## Adding a Camera
+
+Camera streaming runs over Wi-Fi, so the app needs the Hotspot Configuration capability and these `Info.plist` entries: a non-empty `NSLocalNetworkUsageDescription` and `_bonjour._tcp` in `NSBonjourServices`. Without the entries, the stream fails with `StreamError.deviceNotConnected`.
 
 Check camera permission first — `checkPermissionStatus(.camera)` is a silent query, while `requestPermission(.camera)` switches to the Meta AI app:
 
@@ -560,8 +574,6 @@ let stream = camera.stream
 
 `frameRate` is a `UInt`. Valid values: `2`, `7`, `15`, `24`, `30` FPS.
 
-Lower resolution and frame rate yield higher visual quality due to less Bluetooth compression.
-
 ### Codec options
 
 `VideoCodec` has two cases: `.raw` for decoded frames you render with `frame.makeUIImage()`, and `.hvc1` for compressed HEVC frames you can write to a file in passthrough mode (decode `frame.sampleBuffer` yourself for preview). `StreamConfiguration()` with no arguments defaults to `.raw`, `.medium`, and 30 FPS.
@@ -576,12 +588,16 @@ let stateToken = stream.statePublisher.listen { state in
         switch state {
         case .streaming:
             // Stream is active, frames are flowing
+            break
         case .waitingForDevice:
             // Waiting for glasses to connect
+            break
         case .stopped:
             // Stream ended — release resources
+            break
         case .paused:
             // Temporarily suspended — keep connection, wait
+            break
         default:
             break
         }
@@ -639,7 +655,7 @@ if !started {
 
 ## Bandwidth and quality
 
-Resolution and frame rate are constrained by Bluetooth Classic bandwidth. The SDK automatically reduces quality when bandwidth is limited:
+Resolution and frame rate are constrained by the bandwidth between the phone and the glasses. The SDK automatically reduces quality when bandwidth is limited:
 1. First lowers resolution (e.g., High → Medium)
 2. Then reduces frame rate (e.g., 30 → 24), never below 15 FPS
 
@@ -661,7 +677,7 @@ The DAT SDK runs work inside sessions. Meta glasses expose two experience types:
 - **Device sessions** — sustained access to device sensors and outputs
 - **Transactions** — short, system-owned interactions (notifications, "Hey Meta")
 
-Your app observes session state changes — the device decides when to transition.
+Your app observes session state changes. Your app drives `start()`, `pause()`, `resume()`, and `stop()`; the device can also pause, resume, or stop the session on its own.
 
 ## Session states
 
@@ -670,7 +686,7 @@ Your app observes session state changes — the device decides when to transitio
 | `idle` | Session created but not started | Call `start()` when ready |
 | `starting` | Session is connecting to the device | Show connecting state |
 | `started` | Session active and ready for capabilities | Add or resume work |
-| `paused` | Temporarily suspended by the device | Hold work, may resume |
+| `paused` | Temporarily suspended by `pause()` or the device | Hold work; call `resume()` or wait for the device to resume |
 | `stopping` | Session is cleaning up | Wait for terminal state |
 | `stopped` | Session inactive and terminal | Free resources, create a new session to restart |
 
@@ -680,17 +696,21 @@ Your app observes session state changes — the device decides when to transitio
 let session = try Wearables.shared.createSession(
     deviceSelector: AutoDeviceSelector(wearables: Wearables.shared)
 )
+let states = session.stateStream()
 try session.start()
 
 Task {
-    for await state in session.stateStream() {
+    for await state in states {
         switch state {
         case .started:
             // Confirm UI shows session is live
+            break
         case .paused:
-            // Keep connection, wait for started or stopped
+            // Hold work; call session.resume() or wait for started or stopped
+            break
         case .stopped:
             // Release resources, allow user to restart
+            break
         default:
             break
         }
@@ -744,12 +764,19 @@ The device changes session state when:
 
 ## Pause and resume
 
-When a session is paused:
+Call `pause()` on a `started` session and `resume()` on a `paused` one. Both are sync fire-and-forget and do not throw: observe `stateStream()` or `statePublisher` for the `started` → `paused` → `started` transitions. `pause()` outside `started` and `resume()` outside `paused` are no-ops. The state changes only when the device confirms, so wait for `paused` before calling `resume()` (and for `started` before calling `pause()` again); earlier calls are ignored. If the observed state doesn't match what your app wants, call `pause()` or `resume()` again once it settles.
+
+```swift
+Button("Pause") { session.pause() }   // started → paused
+Button("Resume") { session.resume() } // paused → started
+```
+
+The device can also pause and resume the session on its own (for example a single touchpad tap). When a session is paused:
 - The device keeps the connection alive
 - Streams stop delivering data
-- The device may resume by returning to `started`
+- The session returns to `started` when your app calls `resume()` or the device resumes it
 
-Your app should **not** attempt to restart while paused — wait for `started` or `stopped`.
+Your app should **not** restart the session while paused — call `resume()` or wait for `started` or `stopped`.
 
 ## Device availability
 
@@ -776,7 +803,7 @@ Key behaviors:
 - [ ] Monitor device availability before starting work
 - [ ] Release resources only after `stopped`
 - [ ] Don't infer transition causes — rely only on observable state
-- [ ] Don't restart during `paused` — wait for system to resume or stop
+- [ ] Don't restart during `paused` — call `resume()` or wait for the device to resume or stop
 
 ## Links
 
@@ -817,7 +844,7 @@ This opens the Meta AI app where the user approves your app. Meta AI then calls 
     Task {
         do {
             _ = try await Wearables.shared.handleUrl(url)
-        } catch let error as RegistrationError {
+        } catch let error as WearablesHandleURLError {
             showError(error.description)
         } catch {
             showError(error.localizedDescription)
@@ -834,12 +861,16 @@ Task {
         switch state {
         case .registered:
             // App is registered, can request permissions
+            break
         case .unavailable:
-            // Registration unavailable
+            // Registration is unavailable
+            break
         case .available:
             // Ready to register
+            break
         case .registering:
             // Registration in progress
+            break
         }
     }
 }
@@ -1015,28 +1046,27 @@ logger.error("Stream error: \(error)")
 - [ ] Bluetooth enabled on phone
 - [ ] Correct URL scheme configured in Info.plist, and `MWDAT` > `AppLinkURLScheme` matches it
 - [ ] URL callback handler forwards `metaWearablesAction` links to `Wearables.shared.handleUrl(_:)`
-- [ ] Background modes enabled (`processing`, `bluetooth-central`, `bluetooth-peripheral`, `external-accessory`)
-- [ ] `UISupportedExternalAccessoryProtocols` contains `com.meta.ar.wearable`
-- [ ] `NSBluetoothAlwaysUsageDescription`, `NSLocalNetworkUsageDescription`, and `NSBonjourServices` present
+- [ ] `bluetooth-central` in `UIBackgroundModes` and a non-empty `NSBluetoothAlwaysUsageDescription`
+- [ ] For camera streaming: a non-empty `NSLocalNetworkUsageDescription`, `_bonjour._tcp` in `NSBonjourServices`, and the Hotspot Configuration capability (`com.apple.developer.networking.HotspotConfiguration` in the app's entitlements)
 
 ## Links
 
 - [Known issues](https://wearables.developer.meta.com/docs/knownissues)
 - [Version dependencies](https://wearables.developer.meta.com/docs/version-dependencies)
-- [Troubleshooting discussions](https://github.com/facebook/meta-wearables-dat-ios/discussions)
+- [Troubleshooting discussions](https://github.com/meta/meta-wearables-dat-ios/discussions)
 
 ## Sample app
 
 Build an iOS DAT app with camera streaming and photo capture.
 
-This walkthrough covers app setup, registration, streaming, and capture. Pair it with the [CameraAccess sample](https://github.com/facebook/meta-wearables-dat-ios/tree/main/samples).
+This walkthrough covers app setup, registration, streaming, and capture. Pair it with the [CameraAccess sample](https://github.com/meta/meta-wearables-dat-ios/tree/main/samples).
 
 ## Project setup
 
 1. Create a new Xcode project (SwiftUI App)
-2. Add the SDK via SPM: `https://github.com/facebook/meta-wearables-dat-ios`
+2. Add the SDK via SPM: `https://github.com/meta/meta-wearables-dat-ios`
 3. Add `MWDATCore`, `MWDATCamera`, and `MWDATMockDevice` to your target
-4. Configure `Info.plist` (see [Getting Started](getting-started.md))
+4. Configure `Info.plist` and add the Hotspot Configuration capability (see [Getting Started](getting-started.md))
 
 ## App architecture
 
@@ -1132,8 +1162,10 @@ class WearablesViewModel: ObservableObject {
 ## Stream ViewModel
 
 ```swift
+import Combine
 import MWDATCamera
 import MWDATCore
+import UIKit
 
 @MainActor
 class StreamViewModel: ObservableObject {
@@ -1144,7 +1176,8 @@ class StreamViewModel: ObservableObject {
     private let wearables = Wearables.shared
     private var deviceSession: DeviceSession?
     private var camera: Camera?
-    private var stream: Stream?
+    private var stream: MWDATCamera.Stream?
+    private let streamTokens = ListenerTokenBag()
 
     func startStream() async {
         let config = StreamConfiguration(
@@ -1156,9 +1189,10 @@ class StreamViewModel: ObservableObject {
 
         do {
             let deviceSession = try wearables.createSession(deviceSelector: selector)
+            let states = deviceSession.stateStream()
             try deviceSession.start()
             // Wait for the device session to reach the started state
-            for await state in deviceSession.stateStream() {
+            for await state in states {
                 if state == .started { break }
             }
             guard let camera = try deviceSession.addCamera(config: config) else { return }
@@ -1171,35 +1205,38 @@ class StreamViewModel: ObservableObject {
 
         guard let stream else { return }
 
-        _ = stream.statePublisher.listen { [weak self] state in
+        stream.statePublisher.listen { [weak self] state in
             Task { @MainActor in
                 self?.streamState = "\(state)"
             }
-        }
+        }.store(in: streamTokens)
 
-        _ = stream.videoFramePublisher.listen { [weak self] frame in
+        stream.videoFramePublisher.listen { [weak self] frame in
             guard let image = frame.makeUIImage() else { return }
             Task { @MainActor in
                 self?.currentFrame = image
             }
-        }
+        }.store(in: streamTokens)
 
-        _ = stream.photoDataPublisher.listen { [weak self] photoData in
+        stream.photoDataPublisher.listen { [weak self] photoData in
             Task { @MainActor in
                 self?.capturedPhoto = photoData.data
             }
-        }
+        }.store(in: streamTokens)
 
         stream.start()
     }
 
     func stopStream() {
+        streamTokens.clear()
         // Stopping the camera cascades to its stream child
         camera?.stop()
         deviceSession?.stop()
         stream = nil
         camera = nil
         deviceSession = nil
+        // Cleared listeners won't see .stopped, so set the state here
+        streamState = "Stopped"
     }
 
     func capturePhoto() {
@@ -1253,7 +1290,7 @@ Your DAT app should only depend on:
 
 ## Links
 
-- [CameraAccess sample](https://github.com/facebook/meta-wearables-dat-ios/tree/main/samples)
+- [CameraAccess sample](https://github.com/meta/meta-wearables-dat-ios/tree/main/samples)
 - [Full integration guide](https://wearables.developer.meta.com/docs/build-integration-ios)
 - [Developer documentation](https://wearables.developer.meta.com/docs/develop/)
 
@@ -1266,7 +1303,7 @@ import MWDATCore
 import MWDATDisplay
 ```
 
-For a full Display app, mirror the DisplayAccess sample configuration: keep `AppLinkURLScheme`, `MetaAppID`, `ClientToken`, and `TeamID` under `MWDAT`, set `UIBackgroundModes` to `processing`, `bluetooth-central`, `bluetooth-peripheral`, and `external-accessory`, add `UISupportedExternalAccessoryProtocols` with `com.meta.ar.wearable` for the Bluetooth Classic link, and add `NSBluetoothAlwaysUsageDescription`, a non-empty `NSLocalNetworkUsageDescription`, and `NSBonjourServices` with `_bonjour._tcp` for the Wi-Fi link lease. Keep the URL callback path wired to `Wearables.shared.handleUrl(_:)`.
+For a full Display app, keep `AppLinkURLScheme`, `MetaAppID`, `ClientToken`, and `TeamID` under `MWDAT`, set `UIBackgroundModes` to `processing`, `bluetooth-central`, and `bluetooth-peripheral`, and add a non-empty `NSBluetoothAlwaysUsageDescription`, as the DisplayAccess sample does. Display sends its content over the session's Bluetooth LE connection; for `VideoPlayer(provider: .uri(...))`, the SDK sends only the URL and the glasses download the video. If the app does not stream the camera, it can leave out `NSLocalNetworkUsageDescription`, `NSBonjourServices`, and the Hotspot Configuration capability; DisplayAccess declares the two entries, but Display does not use them. Keep the URL callback path wired to `Wearables.shared.handleUrl(_:)`.
 
 Select display-capable hardware before creating the session, wait for the session to reach `.started`, then add and start Display. Use `SpecificDeviceSelector(device: selectedDevice.identifier)` when targeting a picked device; the selector takes a `DeviceIdentifier`. `AutoDeviceSelector` updates from `devicesStream()`, so create it before the user taps the Display action or wait for `activeDeviceStream()` to yield a non-nil device before calling `createSession(deviceSelector:)`.
 
@@ -1284,8 +1321,9 @@ let sessionErrorTask = Task {
     }
   }
 }
+let states = session.stateStream()
 let sessionStarted = Task {
-  for await state in session.stateStream() {
+  for await state in states {
     if state == .started { return }
   }
 }

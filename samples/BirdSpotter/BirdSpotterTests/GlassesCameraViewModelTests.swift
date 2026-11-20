@@ -101,12 +101,13 @@ struct GlassesCameraViewModelTests {
     #expect(parting.contains("not up"))
   }
 
-  @Test func aSessionThatEndedOnAStaleFirmwarePointsAtTheMetaAiApp() {
+  @Test func aSessionThatEndedOnAStaleDatAppPointsAtTheMetaAiApp() {
     // The failure that lies: a pair in this state reports battery, wear and heat over the
     // link the whole time, so "check they are connected" is the one answer that helps
     // least.
     let parting = GlassesCameraViewModel.parting(for: GlassesError.glassesUpdateRequired)
 
-    #expect(parting.contains("firmware"))
+    #expect(parting.contains("DAT app"))
+    #expect(!parting.contains("firmware"))
   }
 }

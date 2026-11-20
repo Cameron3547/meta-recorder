@@ -59,6 +59,7 @@ final class SystemGazeProvider: GazeProvider {
       // it, and a concurrent queue would only reorder samples that are meant to arrive in the
       // order they were measured.
       let queue = OperationQueue()
+      queue.name = "birdspotter.SystemGazeProvider.deviceMotion"
       queue.maxConcurrentOperationCount = 1
 
       motion.startDeviceMotionUpdates(to: queue) { update, _ in

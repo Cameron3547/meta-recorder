@@ -121,6 +121,56 @@ struct GlassesSettingsViewModelTests {
     #expect(glasses.reads(of: .microphone) == 2)
   }
 
+  @Test func firmwareUpdateIsOfferedOnlyWhenTheFirmwareIsBehind() async {
+    let behind = GlassesDeviceInfo(
+      name: "Ray-Ban Meta",
+      isAvailable: false,
+      compatibility: .deviceUpdateRequired
+    )
+    let behindModel = GlassesSettingsViewModel(
+      glassesSession: FakeGlassesSession(devices: [behind], answers: [.unknown])
+    )
+    await behindModel.observe()
+    #expect(behindModel.requiresFirmwareUpdate)
+
+    let ahead = GlassesDeviceInfo(
+      name: "Ray-Ban Meta",
+      isAvailable: false,
+      compatibility: .sdkUpdateRequired
+    )
+    let aheadModel = GlassesSettingsViewModel(
+      glassesSession: FakeGlassesSession(devices: [ahead], answers: [.unknown])
+    )
+    await aheadModel.observe()
+    #expect(!aheadModel.requiresFirmwareUpdate)
+
+    let currentModel = GlassesSettingsViewModel(
+      glassesSession: FakeGlassesSession(devices: [reachable], answers: [.unknown])
+    )
+    await currentModel.observe()
+    #expect(!currentModel.requiresFirmwareUpdate)
+  }
+
+  @Test func openingTheFirmwareUpdate_recordsTheCallAndSurfacesALaunchFailure() async {
+    let glasses = FakeGlassesSession(devices: [reachable], answers: [.unknown])
+    let model = GlassesSettingsViewModel(glassesSession: glasses)
+
+    await model.openFirmwareUpdate()
+    #expect(glasses.firmwareUpdateCalls == 1)
+    #expect(model.firmwareUpdateFailure == nil)
+    #expect(!model.isLaunchingFirmwareUpdate)
+
+    glasses.firmwareUpdateError = FakeUpdateLaunchError()
+    await model.openFirmwareUpdate()
+    #expect(glasses.firmwareUpdateCalls == 2)
+    #expect(model.firmwareUpdateFailure == "Meta AI is not installed")
+    #expect(!model.isLaunchingFirmwareUpdate)
+
+    glasses.firmwareUpdateError = nil
+    await model.openFirmwareUpdate()
+    #expect(model.firmwareUpdateFailure == nil)
+  }
+
   private let reachable = GlassesDeviceInfo(name: "Ray-Ban Meta", isAvailable: true)
   private let unreachable = GlassesDeviceInfo(name: "Ray-Ban Meta", isAvailable: false)
 }
@@ -139,6 +189,10 @@ private final class FakeGlassesSession: GlassesSessionRepository, @unchecked Sen
   /// Every grant asked about, in the order it was asked — which grant, and how many
   /// times, are the two things these scenarios pin.
   private(set) var asked: [GlassesPermission] = []
+
+  private(set) var firmwareUpdateCalls = 0
+
+  var firmwareUpdateError: (any Error)?
 
   init(devices: [GlassesDeviceInfo?], answers: [GlassesPermission: [GlassesAccess]]) {
     self.devices = devices
@@ -189,4 +243,15 @@ private final class FakeGlassesSession: GlassesSessionRepository, @unchecked Sen
     asked.append(permission)
     return answer
   }
+
+  func openFirmwareUpdate() async throws {
+    firmwareUpdateCalls += 1
+    if let firmwareUpdateError { throw firmwareUpdateError }
+  }
+
+  func openDATGlassesAppUpdate() async throws {}
+}
+
+private struct FakeUpdateLaunchError: Error, LocalizedError {
+  var errorDescription: String? { "Meta AI is not installed" }
 }

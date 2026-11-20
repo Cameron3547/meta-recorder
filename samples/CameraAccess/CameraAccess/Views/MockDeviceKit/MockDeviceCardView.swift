@@ -106,6 +106,42 @@ struct MockDeviceCardView: View {
               .frame(height: 36)
             }
 
+            Text("Update requirements")
+              .font(.subheadline)
+              .fontWeight(.medium)
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(spacing: 0) {
+              Toggle(
+                "Glasses app update required",
+                isOn: Binding(
+                  get: { viewModel.isDatAppUpdateRequired },
+                  set: { viewModel.setDatAppUpdateRequired($0) }
+                )
+              )
+              .frame(height: 36)
+              .accessibilityIdentifier("mock_dat_app_update_required_toggle")
+
+              Toggle(
+                "Firmware update required",
+                isOn: Binding(
+                  get: { viewModel.isFirmwareUpdateRequired },
+                  set: { viewModel.setFirmwareUpdateRequired($0) }
+                )
+              )
+              .frame(height: 36)
+              .disabled(viewModel.isPoweredOn)
+              .accessibilityIdentifier("mock_firmware_update_required_toggle")
+
+              if viewModel.isPoweredOn {
+                Text("Power off the glasses to change firmware.")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+            }
+
             // Captouch gesture buttons
             Text("Capacitive touch events")
               .font(.subheadline)

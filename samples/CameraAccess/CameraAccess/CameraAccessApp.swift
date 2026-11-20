@@ -44,8 +44,6 @@ struct CameraAccessApp: App {
     }
 
     #if DEBUG
-    // Start the test server when launched by XCUITests so tests can control
-    // mock device setup via HTTP commands from the test process.
     if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
       MockDeviceKit.shared.enable(config: MockDeviceKitConfig(initiallyRegistered: false))
 

@@ -185,6 +185,10 @@ struct RealtimeScreen: View {
           .padding(.top, theme.space.snug)
       }
 
+      if model.uiState.isUpdateRequired {
+        updatePrompt
+      }
+
       Group {
         if model.uiState.status == .failed {
           failureNotice
@@ -218,6 +222,59 @@ struct RealtimeScreen: View {
       // the gap stays and only the row that was in it left.
       .padding(.top, theme.space.section)
     }
+  }
+
+  private var updatePrompt: some View {
+    VStack(alignment: .leading, spacing: theme.space.related) {
+      Text("Update required")
+        .font(theme.type.headline)
+        .foregroundStyle(theme.colors.textPrimary)
+      Text(updatePromptMessage)
+        .font(theme.type.label)
+        .foregroundStyle(theme.colors.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+      if let updateFailure = model.uiState.updateFailure {
+        Text(updateFailure)
+          .font(theme.type.label)
+          .foregroundStyle(theme.colors.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      HStack(spacing: theme.space.related) {
+        ActionButton(title: updatePromptButtonTitle) {
+          Task {
+            if model.uiState.isDATAppUpdateRequired {
+              await model.openDATGlassesAppUpdate()
+            } else {
+              await model.openFirmwareUpdate()
+            }
+          }
+        }
+        .disabled(model.uiState.isLaunchingUpdate)
+        .accessibilityIdentifier(updatePromptButtonID)
+        if model.uiState.isDATAppUpdateRequired {
+          ActionButton(title: "Try again", tone: .secondary) {
+            model.toggleSource()
+          }
+          .accessibilityIdentifier("retry_session_button")
+        }
+      }
+    }
+    .padding(.horizontal, theme.space.gutter)
+    .padding(.top, theme.space.related)
+  }
+
+  private var updatePromptMessage: String {
+    model.uiState.isDATAppUpdateRequired
+      ? "The DAT app on your glasses needs an update before BirdSpotter can start a session."
+      : "Your glasses need a firmware update before BirdSpotter can start a session."
+  }
+
+  private var updatePromptButtonTitle: String {
+    model.uiState.isDATAppUpdateRequired ? "Update glasses app" : "Update firmware"
+  }
+
+  private var updatePromptButtonID: String {
+    model.uiState.isDATAppUpdateRequired ? "update_dat_app_button" : "update_firmware_button"
   }
 
   /// The band the shutter occupies at the foot of the screen. The log leaves this much room

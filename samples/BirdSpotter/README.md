@@ -86,7 +86,7 @@ active sample before starting a BirdSpotter session.
 
 For Wearables Device Access Toolkit issues, see the
 [developer documentation](https://wearables.developer.meta.com/docs/develop/dat/) or visit
-the [discussion forum](https://github.com/facebook/meta-wearables-dat-ios/discussions).
+the [discussion forum](https://github.com/meta/meta-wearables-dat-ios/discussions).
 
 ## License
 

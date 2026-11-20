@@ -33,7 +33,7 @@ struct CameraView: View {
   }
 
   private var isUpdateRequired: Bool {
-    wearablesVM.requiresFirmwareUpdate
+    wearablesVM.requiresFirmwareUpdate || viewModel.isDATAppUpdateRequired
   }
 
   /// Whether the preview is live or tearing down — drives the in-row Preview
@@ -169,7 +169,11 @@ struct CameraView: View {
     if !viewModel.hasActiveDevice {
       placeholder(title: "Put on your glasses", subtitle: nil, showWaitingRow: true)
     } else if isUpdateRequired {
-      placeholder(title: updateRequiredTitle, subtitle: "Apply the update to start your camera.", showWaitingRow: false)
+      let subtitle =
+        viewModel.isDATAppUpdateRequired
+        ? "Update the glasses app in Meta AI, then try again."
+        : "Apply the firmware update to start your camera."
+      placeholder(title: updateRequiredTitle, subtitle: subtitle, showWaitingRow: false)
     } else if !viewModel.hasSession {
       placeholder(title: "Ready", subtitle: "Start a session to connect to your glasses.", showWaitingRow: false)
     } else if viewModel.isPaused {
@@ -489,14 +493,25 @@ struct CameraView: View {
 
   @ViewBuilder
   private var updateControls: some View {
-    UpdateRequiredMessage()
+    UpdateRequiredMessage(isDATAppUpdateRequired: viewModel.isDATAppUpdateRequired)
     // Gate the button while the external update flow launches so a double-tap can't
     // fire it twice; re-enabled once the await returns.
-    primaryButton("Update firmware", id: "update_firmware_button", disabled: isLaunchingUpdate) {
+    let updateLabel = viewModel.isDATAppUpdateRequired ? "Update glasses app" : "Update firmware"
+    let updateID = viewModel.isDATAppUpdateRequired ? "update_dat_app_button" : "update_firmware_button"
+    primaryButton(updateLabel, id: updateID, disabled: isLaunchingUpdate) {
       isLaunchingUpdate = true
       Task {
-        await wearablesVM.openFirmwareUpdate()
+        if viewModel.isDATAppUpdateRequired {
+          await wearablesVM.openDATGlassesAppUpdate()
+        } else {
+          await wearablesVM.openFirmwareUpdate()
+        }
         isLaunchingUpdate = false
+      }
+    }
+    if viewModel.isDATAppUpdateRequired {
+      primaryButton("Try again", id: "retry_session_button") {
+        viewModel.retrySession()
       }
     }
   }
@@ -565,7 +580,13 @@ private struct RecordingTimerLabel: View {
 // MARK: - Update banner
 
 struct UpdateRequiredMessage: View {
-  private let message = "Your glasses need a firmware update before Camera Access can start."
+  let isDATAppUpdateRequired: Bool
+
+  private var message: String {
+    isDATAppUpdateRequired
+      ? "The DAT app on your glasses needs an update before Camera Access can start."
+      : "Your glasses need a firmware update before Camera Access can start."
+  }
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {

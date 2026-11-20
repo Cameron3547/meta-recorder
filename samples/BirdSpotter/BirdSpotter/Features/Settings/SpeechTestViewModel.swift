@@ -32,6 +32,15 @@ nonisolated struct SpeechTestUiState: Equatable, Sendable {
 
   /// Why the run ended, when it ended badly.
   var failure: String?
+
+  /// Meta AI has not been given the microphone. The glasses refuse the recogniser without it
+  /// with the same `unavailable` a pair with no recogniser sends, so this is what tells the two
+  /// apart on screen.
+  var isMicrophoneDenied = false
+
+  static let microphoneDeniedMessage =
+    "Meta AI has not been given the microphone, and the glasses need it to listen — "
+    + "allow it on the Meta AI Glasses screen, then start again"
 }
 
 extension SpeechTestUiState {
@@ -123,11 +132,26 @@ final class SpeechTestViewModel {
   /// The two subscriptions are children of the same group as the session's own, so hanging up
   /// takes them with it — the same lease every other consumer of these streams holds.
   private func listen() async {
+    // Read before the session opens: once it is up, a missing grant arrives only as the
+    // recogniser's `unavailable`, which reads as glasses that cannot transcribe at all.
+    // `unknown` goes ahead — it means no link to ask over, which the session reports itself.
+    if await glassesSession.access(.microphone) == .denied {
+      guard !Task.isCancelled else { return }
+      BirdLog.warning(.glasses, "ASR test — no microphone grant; the session is not opened")
+      uiState.isRunning = false
+      showMicrophoneDenied()
+      return
+    }
     do {
       try await withThrowingTaskGroup(of: Void.self) { group in
-        group.addTask { [glassesSpeech] in
+        group.addTask { [glassesSpeech, glassesSession] in
           for await state in glassesSpeech.speechStateStream() {
             await MainActor.run { self.uiState.speechState = state }
+            // The grant can read `unknown` at the start, before the link is up, and
+            // only turn out missing once the glasses refuse the recogniser.
+            if state == .unavailable, await glassesSession.access(.microphone) == .denied {
+              await MainActor.run { self.showMicrophoneDenied() }
+            }
           }
         }
         group.addTask { [glassesSpeech] in
@@ -153,15 +177,20 @@ final class SpeechTestViewModel {
     } catch {
       BirdLog.error(.glasses, "ASR test — the session ended in failure", error)
       uiState.isRunning = false
-      uiState.failure = Self.parting(for: error)
+      if !uiState.isMicrophoneDenied { uiState.failure = Self.parting(for: error) }
     }
+  }
+
+  private func showMicrophoneDenied() {
+    uiState.isMicrophoneDenied = true
+    uiState.failure = SpeechTestUiState.microphoneDeniedMessage
   }
 
   /// Why the run ended, in a line. The same two answers the realtime screen gives, because they
   /// are the only two the app can tell apart — and the log line beside this one carries the rest.
   private static func parting(for error: Error) -> String {
     if case GlassesError.glassesUpdateRequired = error {
-      return "Your glasses need a firmware update — check them in the Meta AI app"
+      return "Your glasses need a DAT app update — check them in the Meta AI app"
     }
     return "The glasses session ended — check they are connected and try again"
   }

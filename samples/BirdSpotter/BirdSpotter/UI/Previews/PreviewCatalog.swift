@@ -644,6 +644,9 @@ nonisolated struct PreviewGlassesSession: GlassesSessionRepository {
   }
 
   func access(_ permission: GlassesPermission) async -> GlassesAccess { .unknown }
+
+  func openFirmwareUpdate() async throws {}
+  func openDATGlassesAppUpdate() async throws {}
 }
 
 /// The camera half of ``PreviewGlassesSession`` — a shutter with nothing behind it.

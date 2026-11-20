@@ -29,7 +29,7 @@ struct CarMaintenanceTutorialStep {
 }
 
 private let tutorialVideoUrl =
-  "https://github.com/facebook/meta-wearables-dat-android/raw/refs/heads/assets/video_266x150_faststart.mp4"
+  "https://github.com/meta/meta-wearables-dat-android/raw/refs/heads/assets/video_266x150_faststart.mp4"
 
 enum CarMaintenanceDisplay {
   static let tutorials: [CarMaintenanceTutorial] = [

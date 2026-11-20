@@ -17,12 +17,13 @@ import SwiftUI
 /// Meta AI Glasses — where the link stands, pushed from the Settings row once registration
 /// has happened.
 ///
-/// Four readings and three raises. The readings (``GlassesSettingsViewModel``) are the
+/// Four readings and four raises. The readings (``GlassesSettingsViewModel``) are the
 /// registration state, the glasses Meta AI lists, and DAT's two grants — camera and
 /// microphone. The raises are those two grant flows and unlinking — all handed to the Meta
 /// AI app, all landing their outcome back in the readings, and all here in the screen
 /// rather than the view model — raising a system flow belongs to the thing on screen (the
-/// divergence ``PermissionsController`` documents).
+/// divergence ``PermissionsController`` documents). The firmware update raise lives in
+/// the view model instead.
 struct GlassesSettingsScreen: View {
   @Environment(\.theme) private var theme
   @State private var model: GlassesSettingsViewModel
@@ -61,6 +62,18 @@ struct GlassesSettingsScreen: View {
         value: model.deviceInfo?.name ?? "None found",
         support: glassesSupport
       )
+      if model.requiresFirmwareUpdate {
+        ActionButton(title: "Update firmware") {
+          Task { await model.openFirmwareUpdate() }
+        }
+        .disabled(model.isLaunchingFirmwareUpdate)
+        .accessibilityIdentifier("update_firmware_button")
+        if let firmwareUpdateFailure = model.firmwareUpdateFailure {
+          Text(firmwareUpdateFailure)
+            .font(theme.type.label)
+            .foregroundStyle(theme.colors.textSecondary)
+        }
+      }
       if model.deviceInfo != nil {
         statusRow(label: "Worn", value: wornValue)
         statusRow(label: "Battery", value: batteryValue)
@@ -390,6 +403,9 @@ private struct PreviewLinkedGlassesSession: GlassesSessionRepository {
     case .microphone: microphone
     }
   }
+
+  func openFirmwareUpdate() async throws {}
+  func openDATGlassesAppUpdate() async throws {}
 }
 
 /// Linked, a pair on the link, the camera already given and the microphone still to give —

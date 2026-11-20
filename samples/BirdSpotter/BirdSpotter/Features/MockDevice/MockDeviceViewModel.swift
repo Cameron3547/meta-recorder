@@ -38,6 +38,9 @@ nonisolated struct MockDeviceUiState: Equatable, Sendable {
   var isCharging = false
   var thermal: GlassesThermalLevel = .nominal
 
+  var datAppUpdateRequired = false
+  var firmwareUpdateRequired = false
+
   var cameraAccess: GlassesAccess = .granted
   var microphoneAccess: GlassesAccess = .granted
 
@@ -133,6 +136,13 @@ final class MockDeviceViewModel {
       do {
         let paired = try await mockDevice.pair(model: model)
         select(paired.id)
+        // A fresh pair reports current versions; carry toggles left on over.
+        if uiState.datAppUpdateRequired {
+          mockDevice.setDATAppUpdateRequirementEnabled(paired.id, true)
+        }
+        if uiState.firmwareUpdateRequired {
+          mockDevice.setFirmwareUpdateRequirementEnabled(paired.id, true)
+        }
       } catch {
         uiState.notice = "The kit is not enabled."
       }
@@ -160,6 +170,16 @@ final class MockDeviceViewModel {
 
   func powerOn() { onSelected(mockDevice.powerOn) }
   func powerOff() { onSelected(mockDevice.powerOff) }
+
+  func setDATAppUpdateRequired(_ enabled: Bool) {
+    uiState.datAppUpdateRequired = enabled
+    onSelected { mockDevice.setDATAppUpdateRequirementEnabled($0, enabled) }
+  }
+
+  func setFirmwareUpdateRequired(_ enabled: Bool) {
+    uiState.firmwareUpdateRequired = enabled
+    onSelected { mockDevice.setFirmwareUpdateRequirementEnabled($0, enabled) }
+  }
   func don() { onSelected(mockDevice.don) }
   func doff() { onSelected(mockDevice.doff) }
   func fold() { onSelected(mockDevice.fold) }

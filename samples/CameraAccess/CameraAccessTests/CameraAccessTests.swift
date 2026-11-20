@@ -260,6 +260,28 @@ final class ViewModelIntegrationTests: XCTestCase {
     XCTAssertEqual(viewModel.streamState, .stopped)
     XCTAssertFalse(viewModel.showError)
   }
+
+  func testEndingUpdateRequiredSessionClearsRecoveryState() async throws {
+    guard let device = mockDevice else {
+      XCTFail("Mock device should be available")
+      return
+    }
+
+    let viewModel = CameraViewModel(wearables: Wearables.shared)
+    self.viewModel = viewModel
+
+    await observeUntil(timeout: 5) { viewModel.hasActiveDevice }
+    device.services.setDATAppUpdateRequirementEnabled(true)
+    viewModel.startSession()
+
+    await observeUntil(timeout: 5) {
+      viewModel.isDATAppUpdateRequired && !viewModel.hasSession
+    }
+    XCTAssertTrue(viewModel.isDATAppUpdateRequired)
+
+    viewModel.endSession()
+    XCTAssertFalse(viewModel.isDATAppUpdateRequired)
+  }
 }
 
 // MARK: - Test Helpers

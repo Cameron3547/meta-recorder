@@ -13,7 +13,7 @@ The DAT SDK runs work inside sessions. Meta glasses expose two experience types:
 - **Device sessions** — sustained access to device sensors and outputs
 - **Transactions** — short, system-owned interactions (notifications, "Hey Meta")
 
-Your app observes session state changes — the device decides when to transition.
+Your app observes session state changes. Your app drives `start()`, `pause()`, `resume()`, and `stop()`; the device can also pause, resume, or stop the session on its own.
 
 ## Session states
 
@@ -22,7 +22,7 @@ Your app observes session state changes — the device decides when to transitio
 | `idle` | Session created but not started | Call `start()` when ready |
 | `starting` | Session is connecting to the device | Show connecting state |
 | `started` | Session active and ready for capabilities | Add or resume work |
-| `paused` | Temporarily suspended by the device | Hold work, may resume |
+| `paused` | Temporarily suspended by `pause()` or the device | Hold work; call `resume()` or wait for the device to resume |
 | `stopping` | Session is cleaning up | Wait for terminal state |
 | `stopped` | Session inactive and terminal | Free resources, create a new session to restart |
 
@@ -30,17 +30,21 @@ Your app observes session state changes — the device decides when to transitio
 
 ```swift
 let session = try Wearables.shared.createSession(deviceSelector: AutoDeviceSelector(wearables: Wearables.shared))
+let states = session.stateStream()
 try session.start()
 
 Task {
-    for await state in session.stateStream() {
+    for await state in states {
         switch state {
         case .started:
             // Confirm UI shows session is live
+            break
         case .paused:
-            // Keep connection, wait for started or stopped
+            // Hold work; call session.resume() or wait for started or stopped
+            break
         case .stopped:
             // Release resources, allow user to restart
+            break
         default:
             break
         }
@@ -104,12 +108,19 @@ The device changes session state when:
 
 ## Pause and resume
 
-When a session is paused:
+Call `pause()` on a `started` session and `resume()` on a `paused` one. Both are sync fire-and-forget and do not throw: observe `stateStream()` or `statePublisher` for the `started` → `paused` → `started` transitions. `pause()` outside `started` and `resume()` outside `paused` are no-ops. The state changes only when the device confirms, so wait for `paused` before calling `resume()` (and for `started` before calling `pause()` again); earlier calls are ignored. If the observed state doesn't match what your app wants, call `pause()` or `resume()` again once it settles.
+
+```swift
+Button("Pause") { session.pause() }   // started → paused
+Button("Resume") { session.resume() } // paused → started
+```
+
+The device can also pause and resume the session on its own (for example a single touchpad tap). When a session is paused:
 - The device keeps the connection alive
 - Streams stop delivering data
-- The device may resume by returning to `started`
+- The session returns to `started` when your app calls `resume()` or the device resumes it
 
-Your app should **not** attempt to restart while paused — wait for `started` or `stopped`.
+Your app should **not** restart the session while paused — call `resume()` or wait for `started` or `stopped`.
 
 ## Device availability
 
@@ -147,7 +158,7 @@ Key behaviors:
 - [ ] Monitor device availability before starting work
 - [ ] Release resources only after `stopped`
 - [ ] Don't infer transition causes — rely only on observable state
-- [ ] Don't restart during `paused` — wait for system to resume or stop
+- [ ] Don't restart during `paused` — call `resume()` or wait for the device to resume or stop
 
 ## Links
 

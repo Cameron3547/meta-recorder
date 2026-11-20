@@ -36,6 +36,19 @@ struct DisplayAccessApp: App {
       #endif
     }
 
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
+      let portFilePath = ProcessInfo.processInfo.environment["MWDAT_TEST_SERVER_PORT_FILE"]
+      Task {
+        do {
+          try await LivePhonePreviewManager.startTestServerForUITesting(portFilePath: portFilePath)
+        } catch {
+          NSLog("[DisplayAccess] Failed to start mock device test server: \(error)")
+        }
+      }
+    }
+    #endif
+
     let wearables = Wearables.shared
     self._wearablesViewModel = State(wrappedValue: WearablesViewModel(wearables: wearables))
     self._displayViewModel = State(wrappedValue: DisplayViewModel(wearables: wearables))

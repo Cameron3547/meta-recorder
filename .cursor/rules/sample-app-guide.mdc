@@ -7,14 +7,14 @@ globs: **/*Sample*, **/*Example*, **/*Demo*
 
 Build an iOS DAT app with camera streaming and photo capture.
 
-This walkthrough covers app setup, registration, streaming, and capture. Pair it with the [CameraAccess sample](https://github.com/facebook/meta-wearables-dat-ios/tree/main/samples).
+This walkthrough covers app setup, registration, streaming, and capture. Pair it with the [CameraAccess sample](https://github.com/meta/meta-wearables-dat-ios/tree/main/samples).
 
 ## Project setup
 
 1. Create a new Xcode project (SwiftUI App)
-2. Add the SDK via SPM: `https://github.com/facebook/meta-wearables-dat-ios`
+2. Add the SDK via SPM: `https://github.com/meta/meta-wearables-dat-ios`
 3. Add `MWDATCore`, `MWDATCamera`, and `MWDATMockDevice` to your target
-4. Configure `Info.plist` (see [Getting Started](getting-started.md))
+4. Configure `Info.plist` and add the Hotspot Configuration capability (see [Getting Started](getting-started.md))
 
 ## App architecture
 
@@ -112,8 +112,10 @@ class WearablesViewModel: ObservableObject {
 ## Stream ViewModel
 
 ```swift
+import Combine
 import MWDATCamera
 import MWDATCore
+import UIKit
 
 @MainActor
 class StreamViewModel: ObservableObject {
@@ -124,7 +126,8 @@ class StreamViewModel: ObservableObject {
     private let wearables = Wearables.shared
     private var deviceSession: DeviceSession?
     private var camera: Camera?
-    private var stream: Stream?
+    private var stream: MWDATCamera.Stream?
+    private let streamTokens = ListenerTokenBag()
 
     func startStream() async {
         let config = StreamConfiguration(
@@ -136,9 +139,10 @@ class StreamViewModel: ObservableObject {
 
         do {
             let deviceSession = try wearables.createSession(deviceSelector: selector)
+            let states = deviceSession.stateStream()
             try deviceSession.start()
             // Wait for the device session to reach the started state
-            for await state in deviceSession.stateStream() {
+            for await state in states {
                 if state == .started { break }
             }
             guard let camera = try deviceSession.addCamera(config: config) else { return }
@@ -151,35 +155,38 @@ class StreamViewModel: ObservableObject {
 
         guard let stream else { return }
 
-        _ = stream.statePublisher.listen { [weak self] state in
+        stream.statePublisher.listen { [weak self] state in
             Task { @MainActor in
                 self?.streamState = "\(state)"
             }
-        }
+        }.store(in: streamTokens)
 
-        _ = stream.videoFramePublisher.listen { [weak self] frame in
+        stream.videoFramePublisher.listen { [weak self] frame in
             guard let image = frame.makeUIImage() else { return }
             Task { @MainActor in
                 self?.currentFrame = image
             }
-        }
+        }.store(in: streamTokens)
 
-        _ = stream.photoDataPublisher.listen { [weak self] photoData in
+        stream.photoDataPublisher.listen { [weak self] photoData in
             Task { @MainActor in
                 self?.capturedPhoto = photoData.data
             }
-        }
+        }.store(in: streamTokens)
 
         stream.start()
     }
 
     func stopStream() {
+        streamTokens.clear()
         // Stopping the camera cascades to its stream child
         camera?.stop()
         deviceSession?.stop()
         stream = nil
         camera = nil
         deviceSession = nil
+        // Cleared listeners won't see .stopped, so set the state here
+        streamState = "Stopped"
     }
 
     func capturePhoto() {
@@ -233,6 +240,6 @@ Your DAT app should only depend on:
 
 ## Links
 
-- [CameraAccess sample](https://github.com/facebook/meta-wearables-dat-ios/tree/main/samples)
+- [CameraAccess sample](https://github.com/meta/meta-wearables-dat-ios/tree/main/samples)
 - [Full integration guide](https://wearables.developer.meta.com/docs/build-integration-ios)
 - [Developer documentation](https://wearables.developer.meta.com/docs/develop/)

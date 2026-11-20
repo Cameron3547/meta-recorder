@@ -85,7 +85,7 @@ nonisolated final class PhoneCameraPreviewSource: CameraPreviewSource, @unchecke
       }
 
       capture.begin(continuation)
-      continuation.onTermination = { [capture] _ in capture.end() }
+      continuation.onTermination = { [weak capture] _ in capture?.end() }
     }
   }
 

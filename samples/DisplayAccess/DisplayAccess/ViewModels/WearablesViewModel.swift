@@ -115,12 +115,27 @@ final class LivePhonePreviewManager: PhonePreviewManaging {
       && device.compatibility() == .compatible
   }
 
+  /// MockDeviceKit hosts one test server per process and rejects a second start, so both
+  /// start paths share the port of whichever ran first.
+  private static var testServerPort: UInt16?
+
+  static func startTestServerForUITesting(portFilePath: String?) async throws {
+    MockDeviceKit.shared.enable()
+    testServerPort = try await MockDeviceKit.shared.startTestServer(portFilePath: portFilePath)
+  }
+
   func startChromePreviewServer() async throws -> UInt16 {
-    try await mockDeviceKit.startTestServer(port: 9000)
+    if let port = Self.testServerPort {
+      return port
+    }
+    let port = try await mockDeviceKit.startTestServer(port: 9000)
+    Self.testServerPort = port
+    return port
   }
 
   func stopChromePreviewServer() async {
     await mockDeviceKit.stopTestServer()
+    Self.testServerPort = nil
   }
 
   func disable() {

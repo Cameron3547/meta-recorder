@@ -206,6 +206,14 @@ nonisolated protocol MockDeviceRepository: Sendable {
   /// Holds the pair's motion feed at a pose for as long as something is listening.
   func setMotionPose(_ id: String, _ pose: MockMotionPose)
 
+  // MARK: Updates
+
+  /// Reports an old DWA version; takes effect from the next session start.
+  func setDATAppUpdateRequirementEnabled(_ id: String, _ enabled: Bool)
+
+  /// Reports firmware below the SDK minimum; takes effect when the pair next connects.
+  func setFirmwareUpdateRequirementEnabled(_ id: String, _ enabled: Bool)
+
   // MARK: Display
 
   func startDisplayServer() async -> UInt16?

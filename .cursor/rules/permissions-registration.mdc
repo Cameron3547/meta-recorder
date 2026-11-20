@@ -40,7 +40,7 @@ Filter on the `metaWearablesAction` query item so unrelated deep links are not f
     Task {
         do {
             _ = try await Wearables.shared.handleUrl(url)
-        } catch let error as RegistrationError {
+        } catch let error as WearablesHandleURLError {
             showError(error.description)
         } catch {
             showError(error.localizedDescription)
@@ -57,12 +57,16 @@ Task {
         switch state {
         case .registered:
             // App is registered, can request permissions
+            break
         case .unavailable:
             // Registration is unavailable
+            break
         case .available:
             // Ready to register
+            break
         case .registering:
             // Registration in progress
+            break
         }
     }
 }

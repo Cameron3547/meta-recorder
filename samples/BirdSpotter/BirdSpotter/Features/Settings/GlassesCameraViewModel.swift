@@ -277,7 +277,7 @@ final class GlassesCameraViewModel {
   /// the rest.
   nonisolated static func parting(for error: Error) -> String {
     if case GlassesError.glassesUpdateRequired = error {
-      return "Your glasses need a firmware update — check them in the Meta AI app"
+      return "Your glasses need a DAT app update — check them in the Meta AI app"
     }
     return "The glasses session ended — check they are connected and try again"
   }

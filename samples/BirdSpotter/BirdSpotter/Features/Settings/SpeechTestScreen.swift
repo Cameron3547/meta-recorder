@@ -167,6 +167,8 @@ private struct SpeechTestContent: View {
   /// `unavailable`, which is otherwise indistinguishable from a quiet room.
   private var speechSupport: String? {
     switch uiState.speechState {
+    case .unavailable where uiState.isMicrophoneDenied:
+      "The glasses refused to listen because the microphone permission is off"
     case .unavailable:
       "This pair has no on-device recognition, so nothing here will ever be heard"
     case .stopped:
@@ -219,6 +221,21 @@ private struct SpeechTestContent: View {
           ),
           Transcription(text: "What bird is that", isFinal: true, confidence: nil),
         ]
+      ),
+      onStart: {},
+      onStop: {}
+    )
+  }
+  .birdSpotterTheme()
+}
+
+/// A pair that could listen, refused for want of Meta AI's microphone grant.
+#Preview("Microphone denied") {
+  NavigationStack {
+    SpeechTestContent(
+      uiState: SpeechTestUiState(
+        failure: SpeechTestUiState.microphoneDeniedMessage,
+        isMicrophoneDenied: true
       ),
       onStart: {},
       onStop: {}

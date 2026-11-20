@@ -147,7 +147,7 @@ class MockDeviceKitTestCase: XCTestCase {
     }
 
     override func tearDown() async throws {
-        MockDeviceKit.shared.disable()
+        await MockDeviceKit.shared.disable()
         mockDevice = nil
         cameraKit = nil
         try await super.tearDown()

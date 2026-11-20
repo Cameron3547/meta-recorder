@@ -45,8 +45,8 @@ Use the getting-started Info.plist setup, then mirror the DisplayAccess sample f
 
 - Keep the `CFBundleURLTypes` URL scheme and route callbacks to `Wearables.shared.handleUrl(_:)`.
 - Under `MWDAT`, set `AppLinkURLScheme`, `MetaAppID`, `ClientToken`, and `TeamID`. An empty, `0`, or unexpanded `$(META_APP_ID)` value keeps the SDK in Developer Mode; production apps should use Wearables Developer Center values for `MetaAppID` and `ClientToken`, plus the Apple Developer Team ID.
-- Set `UIBackgroundModes` to `processing`, `bluetooth-central`, `bluetooth-peripheral`, and `external-accessory`; add `UISupportedExternalAccessoryProtocols` with `com.meta.ar.wearable`; and add `NSBluetoothAlwaysUsageDescription`. The DisplayAccess sample declares the first three background modes; keep the `external-accessory` mode and the accessory protocol so the Bluetooth Classic link stays available.
-- For high-bandwidth Display/video, include a non-empty `NSLocalNetworkUsageDescription` and `NSBonjourServices` with `_bonjour._tcp`. Display acquires link leases: core device discovery/session setup uses medium then low links, while Display uses medium then high links when available.
+- Set `UIBackgroundModes` to `processing`, `bluetooth-central`, and `bluetooth-peripheral`, and add a non-empty `NSBluetoothAlwaysUsageDescription`, as the DisplayAccess sample does.
+- Display sends its content over the session's Bluetooth LE connection; for `VideoPlayer(provider: .uri(...))`, the SDK sends only the URL and the glasses download the video. If the app does not stream the camera, it can leave out `NSLocalNetworkUsageDescription`, `NSBonjourServices`, and the Hotspot Configuration capability. DisplayAccess declares the two entries, but Display does not use them.
 
 ## Select a display-capable device
 
@@ -97,8 +97,9 @@ final class DisplayController {
         }
       }
 
+      let states = session.stateStream()
       let sessionStarted = Task {
-        for await state in session.stateStream() {
+        for await state in states {
           if state == .started {
             return
           }
@@ -244,7 +245,7 @@ try await display.send(
 ## Display rules
 
 - Call `Wearables.configure()` at app launch and complete registration before creating the session.
-- Include the DisplayAccess sample's link-lease Info.plist keys when building a full Display app.
+- Declare the `bluetooth-central` background mode and a non-empty `NSBluetoothAlwaysUsageDescription` when building a full Display app; Display needs no Wi-Fi entries or Hotspot Configuration capability.
 - Wait for the `DeviceSession` to reach `.started` before calling `addDisplay()`.
 - Handle `DeviceSessionError.datAppOnTheGlassesUpdateRequired` separately and offer `Wearables.shared.openDATGlassesAppUpdate()`.
 - Call `display.start()`, then wait for `DisplayState.started` through `statePublisher` before sending user-triggered content.

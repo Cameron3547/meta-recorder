@@ -16,9 +16,8 @@ import Foundation
 /// What the glasses settings screen reports: where registration stands, which glasses Meta
 /// AI knows about, and whether each of Meta AI's grants can be read and has been given.
 ///
-/// All reads. The raises — the grant flows, unlinking — live in the screen, because raising
-/// either is bound to whatever is on screen; see ``SettingsViewModel`` for the same split and
-/// ``PermissionsController`` for the rule it follows.
+/// Mostly reads. The raises — the grant flows, unlinking — live in the screen. The
+/// firmware update raise is the exception: it lives here, behind the repository.
 @MainActor
 @Observable
 final class GlassesSettingsViewModel {
@@ -30,6 +29,14 @@ final class GlassesSettingsViewModel {
 
   /// The first pair Meta AI lists — `nil` while unread, and `nil` when there are none.
   private(set) var deviceInfo: GlassesDeviceInfo?
+
+  var requiresFirmwareUpdate: Bool {
+    deviceInfo?.compatibility == .deviceUpdateRequired
+  }
+
+  private(set) var firmwareUpdateFailure: String?
+
+  private(set) var isLaunchingFirmwareUpdate = false
 
   /// Where the DAT camera grant stands — `nil` until the first check answers.
   ///
@@ -71,6 +78,18 @@ final class GlassesSettingsViewModel {
   func refreshAccess() async {
     cameraAccess = await glassesSession.access(.camera)
     microphoneAccess = await glassesSession.access(.microphone)
+  }
+
+  func openFirmwareUpdate() async {
+    guard !isLaunchingFirmwareUpdate else { return }
+    isLaunchingFirmwareUpdate = true
+    defer { isLaunchingFirmwareUpdate = false }
+    do {
+      try await glassesSession.openFirmwareUpdate()
+      firmwareUpdateFailure = nil
+    } catch {
+      firmwareUpdateFailure = error.localizedDescription
+    }
   }
 
   private func observeRegistration() async {

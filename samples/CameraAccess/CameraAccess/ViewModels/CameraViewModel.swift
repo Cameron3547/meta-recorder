@@ -94,6 +94,7 @@ final class CameraViewModel {
   /// rather than an app-maintained error map.
   var showError: Bool = false
   var errorMessage: String = ""
+  var isDATAppUpdateRequired: Bool = false
 
   /// Drives the confirm prompt shown before the camera-permission redirect to the
   /// Meta AI app — surfaced only when permission isn't already granted.
@@ -158,9 +159,12 @@ final class CameraViewModel {
   @ObservationIgnored private let wearables: WearablesInterface
   @ObservationIgnored private let deviceSelector: AutoDeviceSelector
   @ObservationIgnored private var deviceSession: DeviceSession?
+  @ObservationIgnored private var retrySessionTask: Task<Void, Never>?
   @ObservationIgnored private var camera: MWDATCamera.Camera?
   @ObservationIgnored private var isStoppingForBackground: Bool = false
   @ObservationIgnored private var backgroundStopSuppressionTask: Task<Void, Never>?
+  @ObservationIgnored private var shouldRetryAfterSessionStop = false
+  @ObservationIgnored private var timedOutRetrySessionID: ObjectIdentifier?
 
   @ObservationIgnored private let videoRecorder = VideoRecorder()
   // Decodes compressed hvc1 frames for on-screen preview. Not required for
@@ -204,6 +208,7 @@ final class CameraViewModel {
   /// `.starting` so the UI reflects the in-flight request immediately.
   func startSession() {
     guard !hasSession else { return }
+    isDATAppUpdateRequired = false
     do throws(DeviceSessionError) {
       let session = try wearables.createSession(deviceSelector: deviceSelector)
       deviceSession = session
@@ -219,10 +224,54 @@ final class CameraViewModel {
     }
   }
 
+  /// Stops a session that delivered the one-shot update error before creating a fresh one.
+  func retrySession() {
+    guard retrySessionTask == nil else { return }
+    guard let session = deviceSession else {
+      shouldRetryAfterSessionStop = false
+      timedOutRetrySessionID = nil
+      startSession()
+      return
+    }
+
+    timedOutRetrySessionID = nil
+    shouldRetryAfterSessionStop = true
+    let sessionID = ObjectIdentifier(session)
+    if session.state == .stopped {
+      handleSessionStateChange(.stopped, sessionID: sessionID)
+      return
+    }
+
+    retrySessionTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(5))
+      guard let self, !Task.isCancelled, shouldRetryAfterSessionStop else { return }
+      retrySessionTask = nil
+      guard let currentSession = deviceSession, ObjectIdentifier(currentSession) == sessionID else {
+        shouldRetryAfterSessionStop = false
+        return
+      }
+      if currentSession.state == .stopped {
+        handleSessionStateChange(.stopped, sessionID: sessionID)
+        return
+      }
+      // Release this retry attempt so the user can try again. Keep the session ID separately so
+      // a late `.stopped` event at the timeout boundary still completes the original retry.
+      shouldRetryAfterSessionStop = false
+      timedOutRetrySessionID = sessionID
+      showError("The session is still stopping. Dismiss this message, then tap Try again.")
+    }
+    if session.state != .stopping { session.stop() }
+  }
+
   /// Stops the stream (if any) and ends the device session. `stop()` is terminal;
   /// the SDK cascades the stop to the stream and the state observers clean up
   /// when `.stopped` arrives.
   func endSession() {
+    shouldRetryAfterSessionStop = false
+    timedOutRetrySessionID = nil
+    retrySessionTask?.cancel()
+    retrySessionTask = nil
+    isDATAppUpdateRequired = false
     guard let session = deviceSession else { return }
     // Reflect the in-flight stop immediately so the controls disable at once; the
     // state observer drives it onward to `.stopped`.
@@ -382,6 +431,7 @@ final class CameraViewModel {
 
   func dismissError() {
     showError = false
+    timedOutRetrySessionID = nil
   }
 
   func dismissCapturePreview() {
@@ -450,19 +500,32 @@ final class CameraViewModel {
   // MARK: - Session observation
 
   private func observeSession(_ session: DeviceSession) {
+    let sessionID = ObjectIdentifier(session)
     session.statePublisher.listen { [weak self] state in
-      Task { @MainActor in self?.handleSessionStateChange(state) }
+      Task { @MainActor in self?.handleSessionStateChange(state, sessionID: sessionID) }
     }.store(in: sessionTokenBag)
     session.errorPublisher.listen { [weak self] error in
       Task { @MainActor in self?.handleSessionError(error) }
     }.store(in: sessionTokenBag)
   }
 
-  private func handleSessionStateChange(_ state: DeviceSessionState) {
+  private func handleSessionStateChange(_ state: DeviceSessionState, sessionID: ObjectIdentifier) {
+    guard let deviceSession, ObjectIdentifier(deviceSession) == sessionID else { return }
+    let shouldRetry = shouldRetryAfterSessionStop || timedOutRetrySessionID == sessionID
     sessionState = state
     if state == .stopped {
       endBackgroundStopErrorSuppression()
       cleanupSession()
+      if timedOutRetrySessionID == sessionID {
+        timedOutRetrySessionID = nil
+      }
+      if shouldRetry {
+        shouldRetryAfterSessionStop = false
+        retrySessionTask?.cancel()
+        retrySessionTask = nil
+        showError = false
+        startSession()
+      }
     }
   }
 
@@ -471,6 +534,9 @@ final class CameraViewModel {
     // still emit teardown errors while that stop converges, and surfacing those
     // would show a false "something went wrong" alert on return.
     guard !isStoppingForBackground else { return }
+    if error == .datAppOnTheGlassesUpdateRequired {
+      isDATAppUpdateRequired = true
+    }
     // All session errors surface through the single alert, including
     // `datAppOnTheGlassesUpdateRequired`, which the SDK delivers as a one-shot event.
     showError(error.localizedDescription)

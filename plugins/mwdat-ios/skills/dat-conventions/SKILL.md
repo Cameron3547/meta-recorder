@@ -16,7 +16,7 @@ The public SDK is organized into these modules:
 
 ## Swift Patterns
 
-- Use `async/await` for all SDK operations — the SDK is fully async
+- Use `async/await` for registration, permission, and URL-handling calls; `createSession`, `DeviceSession.start()`, `addCamera`, and `Stream.start()` are synchronous
 - Use `AsyncSequence` / publisher `.listen {}` for observing streams
 - Annotate UI-updating code with `@MainActor`
 - Never block the main thread with frame processing
@@ -120,4 +120,4 @@ Use `llms.txt` when your tool only supports static reference context.
 
 - [iOS API Reference](https://wearables.developer.meta.com/docs/reference/ios_swift/dat/latest)
 - [Developer Documentation](https://wearables.developer.meta.com/docs/develop/)
-- [GitHub Repository](https://github.com/facebook/meta-wearables-dat-ios)
+- [GitHub Repository](https://github.com/meta/meta-wearables-dat-ios)

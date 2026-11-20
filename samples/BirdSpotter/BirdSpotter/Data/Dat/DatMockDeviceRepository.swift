@@ -360,6 +360,14 @@ nonisolated final class DatMockDeviceRepository: MockDeviceRepository, @unchecke
     glasses(id)?.services.motion.setMotionFeed(motionSamples(for: pose))
   }
 
+  func setDATAppUpdateRequirementEnabled(_ id: String, _ enabled: Bool) {
+    glasses(id)?.services.setDATAppUpdateRequirementEnabled(enabled)
+  }
+
+  func setFirmwareUpdateRequirementEnabled(_ id: String, _ enabled: Bool) {
+    glasses(id)?.services.setFirmwareUpdateRequirementEnabled(enabled)
+  }
+
   // MARK: - Display
 
   func startDisplayServer() async -> UInt16? {
@@ -382,7 +390,7 @@ nonisolated final class DatMockDeviceRepository: MockDeviceRepository, @unchecke
   // MARK: - Voice
 
   func simulateVoiceLaunch(_ id: String) -> String? {
-    glasses(id)?.services.voiceInvocation.sendLaunchAppAction()
+    glasses(id)?.services.voiceInvocation.simulateLaunchAppAction()
   }
 }
 

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The public API is covered by semantic versioning guarantees, but features labeled experimental may change between minor releases. They can be built and tested against, though apps using them cannot be published yet.
 
+## [1.1.0] - 2026-11-20
+
+### Added
+
+- [API] `DeviceSession.pause()` and `DeviceSession.resume()`: Pause and resume an active session; observe the session state for the `started` → `paused` → `started` transitions. Calling `pause()` outside `started`, or `resume()` outside `paused`, is a no-op. Also available on `MWDATDeviceSession` from Objective-C.
+- [API] `DeviceSessionError.notRegistered`: Thrown by `Wearables.shared.createSession(deviceSelector:)` when the app is not registered with Meta AI. If you switch over `DeviceSessionError`, handle the new case.
+- [API] `RegistrationError.unauthorized`: Thrown by `Wearables.shared.startRegistration()`, without opening Meta AI, when the app is not authorized to register with Meta Wearables. If you switch over `RegistrationError`, handle the new case.
+- [API] `RegistrationRequest.cancelRegistration(returnToMetaAI:)` lets apps decline Meta AI-initiated registration locally with `false`. The parameterless `cancelRegistration()` returns to Meta AI by default. User cancellation should return to Meta AI; setup failures should show a warning and open Meta AI only after an explicit user choice. Existing registration is preserved.
+- [API] `MockGlassesServices.setDATAppUpdateRequirementEnabled(_:)` and `setFirmwareUpdateRequirementEnabled(_:)` make simulated glasses require a glasses app or firmware update until turned off, so you can test your update prompts. The glasses app requirement takes effect from the next session start; set the firmware requirement before powering the glasses on.
+- [API] `MockDeviceTestClient.kit` drives the app's `MockDeviceKit` from the UI test process under the same names. `kit.pairGlasses(model:)` returns a `MockDeviceTestGlasses` with the `MockGlasses` controls. These calls are `async throws`, and a `MockDeviceTestClientError` carries the test server's reason when one fails.
+- [API] `MockDeviceTestGlasses.services` reaches the device's `camera`, `cameraCapture`, `captouch`, `display`, `input`, `speech`, `motion` and `voiceInvocation` kits and its update-requirement switches, under the same names as `MockGlassesServices` and its kits.
+- MockDevice MCP: A bundled Model Context Protocol server that lets an AI coding assistant drive a simulated device to verify app behavior without physical glasses. Runs on the Python 3.8+ standard library and registers automatically when the plugin is installed.
+
+### Changed
+
+- `Wearables.shared.createSession(deviceSelector:)` now throws `DeviceSessionError.notRegistered` when the app is not registered. Wait for `registrationState` to be `.registered` before creating a session.
+- Unregistering your app now stops every active `DeviceSession`. Each session transitions to `stopped`; create a new one after the app is registered again.
+- When the glasses refuse to start a stream because they are too hot, low on battery or at their peak power limit, `Stream` now reports `StreamError.thermalHot`, `batteryLow` or `peakPowerLimit` instead of `videoStreamingError`.
+- `Stream.capturePhoto(format:)` now reports `StreamError.photoCaptureFailed` when no photo arrives within 10 seconds, instead of 30.
+- `MockDeviceKit.shared.startTestServer` now throws `MockDeviceKitError.testServerUnavailable` whenever the server cannot start, including when the port is in use or differs from the running server's. It previously threw an internal error type in those cases.
+
+### Deprecated
+
+- [API] `MockVoiceInvocationKit.sendLaunchAppAction()`, `sendIncompleteAction()` and `hasConnectedClients` are deprecated in favor of `simulateLaunchAppAction()`, `simulateIncompleteAction()` and `hasConnectedApps`.
+- [API] `MockDeviceTestClient`'s flat methods (`pairDevice(deviceType:)`, `powerOn(deviceId:)`, `captouchTap(deviceId:)`, `inputNav(deviceId:direction:source:)`, `setPermission(_:status:)`, `sendLaunchAppAction(deviceId:)`, `getDeviceState()` and the rest) are deprecated in favor of `kit`, which mirrors `MockDeviceKit`: `kit.pairGlasses(model:)`, then `glasses.powerOn()`, `glasses.services.captouch.tap()`, `kit.permissions.set(_:_:)`, `glasses.services.voiceInvocation.simulateLaunchAppAction()`, `kit.pairedDevices`. Unlike `pairDevice`, `kit.pairGlasses(model:)` only pairs; call `powerOn()` and `don()` afterwards.
+
+### Removed
+
+- [API] The `MWDAT > CrashReporting > OptOut` setting has been removed. Use `MWDAT > Analytics > OptOut` to control both analytics and crash reporting.
+
 ## [1.0.1] - 2026-10-09
 
 No developer-facing changes.

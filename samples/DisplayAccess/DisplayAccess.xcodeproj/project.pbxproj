@@ -403,10 +403,10 @@
 /* Begin XCRemoteSwiftPackageReference section */
 		DB09000000000001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/facebook/meta-wearables-dat-ios";
+			repositoryURL = "https://github.com/meta/meta-wearables-dat-ios";
 			requirement = {
 				kind = exactVersion;
-				version = 1.0.1;
+				version = 1.1.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

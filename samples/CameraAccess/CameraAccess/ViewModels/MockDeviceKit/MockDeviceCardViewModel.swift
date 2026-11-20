@@ -32,6 +32,8 @@ final class MockDeviceCardViewModel {
   var isPoweredOn: Bool = false
   var isDonned: Bool = false
   var isUnfolded: Bool = false
+  var isDatAppUpdateRequired: Bool = false
+  var isFirmwareUpdateRequired: Bool = false
   var showCameraPermissionAlert: Bool = false
 
   init(device: MockGlasses, hasCameraFeed: Bool = false, hasCapturedImage: Bool = false) {
@@ -85,6 +87,16 @@ final class MockDeviceCardViewModel {
 
   func captouchTapAndHold() {
     device.services.captouch.tapAndHold()
+  }
+
+  func setDatAppUpdateRequired(_ isRequired: Bool) {
+    device.services.setDATAppUpdateRequirementEnabled(isRequired)
+    isDatAppUpdateRequired = isRequired
+  }
+
+  func setFirmwareUpdateRequired(_ isRequired: Bool) {
+    device.services.setFirmwareUpdateRequirementEnabled(isRequired)
+    isFirmwareUpdateRequired = isRequired
   }
 
   func setCameraFeed(_ facing: CameraFacing) {

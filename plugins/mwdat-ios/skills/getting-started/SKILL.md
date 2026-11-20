@@ -17,8 +17,8 @@ Set up the Meta Wearables Device Access Toolkit in an iOS app.
 ## Step 1: Add the SDK via Swift Package Manager
 
 1. In Xcode, select **File** > **Add Package Dependencies...**
-2. Enter `https://github.com/facebook/meta-wearables-dat-ios`
-3. Select a [version](https://github.com/facebook/meta-wearables-dat-ios/tags)
+2. Enter `https://github.com/meta/meta-wearables-dat-ios`
+3. Select a [version](https://github.com/meta/meta-wearables-dat-ios/tags)
 4. Add `MWDATCore` and `MWDATCamera` to your target
 
 ## Step 2: Configure Info.plist
@@ -54,20 +54,17 @@ Add these required entries to your `Info.plist`:
   <string>$(DEVELOPMENT_TEAM)</string>
 </dict>
 
-<!-- Background modes and transport permissions -->
+<!-- Background modes and Bluetooth LE access -->
 <key>UIBackgroundModes</key>
 <array>
   <string>processing</string>
   <string>bluetooth-central</string>
   <string>bluetooth-peripheral</string>
-  <string>external-accessory</string>
-</array>
-<key>UISupportedExternalAccessoryProtocols</key>
-<array>
-  <string>com.meta.ar.wearable</string>
 </array>
 <key>NSBluetoothAlwaysUsageDescription</key>
 <string>Needed to connect to Meta AI Glasses</string>
+
+<!-- Local network access for Wi-Fi camera streaming -->
 <key>NSLocalNetworkUsageDescription</key>
 <string>This lets your phone find and connect to your glasses over Wi-Fi.</string>
 <key>NSBonjourServices</key>
@@ -80,13 +77,20 @@ Replace `myexampleapp` with your app's URL scheme and keep `MWDAT` > `AppLinkURL
 
 `MetaAppID`, `ClientToken`, and `TeamID` come from build settings in the sample apps. With Developer Mode you can leave `MetaAppID` empty, set it to `0`, or leave the `$(META_APP_ID)` placeholder unexpanded; the SDK treats all three as "no app ID" and skips attestation. For production, set `MetaAppID` and `ClientToken` from your app in the [Wearables Developer Center](https://wearables.developer.meta.com/) and set `TeamID` to your Apple Developer Team ID (Xcode > Signing & Capabilities).
 
-The SDK moves traffic over more than one link type and checks Info.plist before it can use each one, so declare all of them:
+The SDK uses a connection only when Info.plist has that connection's entries:
 
-| Link | Required Info.plist entries |
-|------|-----------------------------|
-| Bluetooth LE | `bluetooth-central` and `bluetooth-peripheral` background modes, `NSBluetoothAlwaysUsageDescription` |
-| Bluetooth Classic (used by camera streaming) | `external-accessory` background mode, `UISupportedExternalAccessoryProtocols` containing `com.meta.ar.wearable` |
-| Wi-Fi (high bandwidth) | non-empty `NSLocalNetworkUsageDescription`, `NSBonjourServices` with `_bonjour._tcp` |
+| Connection | Required Info.plist entries | Used for |
+|------------|-----------------------------|----------|
+| Bluetooth LE | `bluetooth-central` background mode, non-empty `NSBluetoothAlwaysUsageDescription` | Session setup and control, and Display content |
+| Wi-Fi | non-empty `NSLocalNetworkUsageDescription`, `_bonjour._tcp` in `NSBonjourServices` | Camera streaming, including `capturePhoto(format:)` |
+
+With these entries, the camera stream runs over Wi-Fi and never over Bluetooth LE. Without the Wi-Fi entries, it fails with `StreamError.deviceNotConnected`. The SDK applies the same checks to MockDeviceKit devices.
+
+To stream over Wi-Fi, the phone joins a Wi-Fi network that the glasses host, so the app target also needs the Hotspot Configuration capability (`com.apple.developer.networking.HotspotConfiguration`). Add it under Signing & Capabilities in Xcode, which sets it to `true` in the target's `.entitlements` file, as in `CameraAccess`. If the user denies Local Network access or declines to join the glasses' network, the camera stream fails with `StreamError.deviceNotConnected` and the session continues over Bluetooth LE.
+
+Match `CameraAccess` by also enabling Access Wi-Fi Information (`com.apple.developer.networking.wifi-info`) in the app's entitlements.
+
+Use Bluetooth LE + Wi-Fi by default. When migrating an existing app, remove `external-accessory` from `UIBackgroundModes` and remove `com.meta.ar.wearable` from `UISupportedExternalAccessoryProtocols` (remove the key if no protocols remain). Those entries enable the optional Bluetooth Classic path, not Bluetooth LE or Wi-Fi, and can cause App Review to request an MFi PPID that Meta cannot provide. Keep them only if you intentionally use Bluetooth Classic and can satisfy that requirement.
 
 Only add the `audio` background mode and `NSMicrophoneUsageDescription` if you record glasses-microphone audio, as `CameraAccess` does.
 
@@ -165,11 +169,18 @@ import MWDATCamera
 let wearables = Wearables.shared
 let deviceSelector = AutoDeviceSelector(wearables: wearables)
 let deviceSession = try wearables.createSession(deviceSelector: deviceSelector)
+let states = deviceSession.stateStream()
 try deviceSession.start()
 
 // Wait for the device session to reach the started state
-for await state in deviceSession.stateStream() {
+for await state in states {
     if state == .started { break }
+}
+
+// Check camera permission before adding the camera
+if try await wearables.checkPermissionStatus(.camera) != .granted {
+    // Confirm with the user, then:
+    guard try await wearables.requestPermission(.camera) == .granted else { return }
 }
 
 let config = StreamConfiguration(

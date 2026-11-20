@@ -211,6 +211,8 @@ nonisolated enum GlassesError: Error, Equatable, Sendable {
 /// Raising the registration and permission flows is deliberately not here — the same
 /// un-mirrorable piece ``PermissionsController`` names. The Settings screen owns the raise, and
 /// watches the outcome land in these streams. See the Platform notes.
+///
+/// Update navigation is the exception: it lives here, where session surfaces can raise it.
 nonisolated protocol GlassesSessionRepository: Sendable {
 
   /// Cold stream of where registration stands, current state first.
@@ -243,6 +245,13 @@ nonisolated protocol GlassesSessionRepository: Sendable {
   /// over a live link, which is the reason it answers ``GlassesAccess`` rather than
   /// ``PermissionStatus``. Ask again when the link changes; there is no stream to follow.
   func access(_ permission: GlassesPermission) async -> GlassesAccess
+
+  /// Opens the firmware update screen in the Meta AI app. Throws the launch failure as an
+  /// untyped `Error` because the DAT navigation error lives in the data layer.
+  func openFirmwareUpdate() async throws
+
+  /// Opens the DAT glasses app update screen in the Meta AI app.
+  func openDATGlassesAppUpdate() async throws
 }
 
 extension GlassesSessionRepository {

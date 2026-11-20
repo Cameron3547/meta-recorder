@@ -245,6 +245,12 @@ nonisolated struct RealtimeUiState: Sendable {
   /// crossing that failed. Cleared on the next toggle; `nil` is the usual, quiet state.
   var sourceNotice: String?
 
+  var requiresFirmwareUpdate = false
+  var isDATAppUpdateRequired = false
+  var isLaunchingUpdate = false
+  var updateFailure: String?
+  var isUpdateRequired: Bool { requiresFirmwareUpdate || isDATAppUpdateRequired }
+
   /// Where the session is happening: the one fix taken as it opened, or `nil` while that is
   /// still being asked for — or for good, if it never came.
   ///
@@ -493,11 +499,17 @@ nonisolated struct RealtimeUiState: Sendable {
   ///
   /// A no-op when no run is in flight: the signal outlives the request by a beat, and a sentence
   /// about glasses on a screen that has gone back to the phone is worse than no sentence.
-  func withoutGlassesEars() -> RealtimeUiState {
+  ///
+  /// `microphoneDenied` names the cause when it is Meta AI's missing grant, which is the one
+  /// case with a fix the wearer can make — and the one that also silences spoken questions.
+  func withoutGlassesEars(microphoneDenied: Bool = false) -> RealtimeUiState {
     guard isGlassesRequested else { return self }
     var next = self
     next.isSourceLinking = false
-    next.sourceNotice = "The glasses' microphone didn't answer — the phone is listening. Photos and the button still come from the glasses."
+    next.sourceNotice =
+      microphoneDenied
+      ? "Meta AI hasn't been given the glasses' microphone, so they can't listen — allow it in Settings → Meta AI Glasses. The phone is listening; photos and the button still come from the glasses."
+      : "The glasses' microphone didn't answer — the phone is listening. Photos and the button still come from the glasses."
     return next
   }
 
@@ -1074,6 +1086,30 @@ final class RealtimeViewModel {
     glassesRun = Task {
       await runGlassesSession()
       glassesRun = nil
+    }
+  }
+
+  func openFirmwareUpdate() async {
+    guard !uiState.isLaunchingUpdate else { return }
+    uiState.isLaunchingUpdate = true
+    defer { uiState.isLaunchingUpdate = false }
+    do {
+      try await glassesSession.openFirmwareUpdate()
+      uiState.updateFailure = nil
+    } catch {
+      uiState.updateFailure = error.localizedDescription
+    }
+  }
+
+  func openDATGlassesAppUpdate() async {
+    guard !uiState.isLaunchingUpdate else { return }
+    uiState.isLaunchingUpdate = true
+    defer { uiState.isLaunchingUpdate = false }
+    do {
+      try await glassesSession.openDATGlassesAppUpdate()
+      uiState.updateFailure = nil
+    } catch {
+      uiState.updateFailure = error.localizedDescription
     }
   }
 
@@ -1693,6 +1729,8 @@ final class RealtimeViewModel {
   private func refreshGlassesAvailability() {
     let isReachable = latestRegistration == .registered && latestDevice?.isAvailable == true
     uiState.isGlassesAvailable = isReachable
+    // Ungated: a firmware-behind pair may never link.
+    uiState.requiresFirmwareUpdate = latestDevice?.compatibility == .deviceUpdateRequired
     // **Every reading below is gated on the pair being reachable**, rather than read straight
     // off the snapshot, so the glance goes quiet with the pair instead of leaving the last
     // thing it saw on screen. A charge from before the glasses went out of range is the one
@@ -1719,6 +1757,8 @@ final class RealtimeViewModel {
     uiState.isGlassesRequested = true
     uiState.isSourceLinking = true
     uiState.sourceNotice = nil
+    uiState.isDATAppUpdateRequired = false
+    uiState.updateFailure = nil
 
     // **The pair is waited for before it is asked anything.** A voice launch lands
     // moments after the app does, while the pair is still listed as disconnected; its
@@ -1773,6 +1813,7 @@ final class RealtimeViewModel {
     // `catch`, so a session that paused and then stopped does not keep explaining the
     // pause it already recovered from.
     var parting: String?
+    var datAppUpdateRequired = false
     do {
       // docs:glasses-session-state:begin
       for try await state in glassesSession.sessionStream() {
@@ -1792,8 +1833,10 @@ final class RealtimeViewModel {
       // Hanging up deliberately is not a failure and says nothing.
       if !Task.isCancelled {
         parting = Self.parting(for: error)
+        datAppUpdateRequired = (error as? GlassesError) == .glassesUpdateRequired
       }
     }
+    uiState.isDATAppUpdateRequired = datAppUpdateRequired
     audioFailover?.usePreferred(false)
     headingFailover?.usePreferred(false)
     gazeFailover?.usePreferred(false)
@@ -1899,7 +1942,8 @@ final class RealtimeViewModel {
   func watchGlassesEars() async {
     guard let audioFailover else { return }
     for await _ in audioFailover.preferredLost() {
-      uiState = uiState.withoutGlassesEars()
+      let microphoneDenied = await glassesSession.access(.microphone) == .denied
+      uiState = uiState.withoutGlassesEars(microphoneDenied: microphoneDenied)
     }
   }
 

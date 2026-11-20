@@ -39,7 +39,7 @@ The initializer can throw `invalidWearablesInterface`. Starting can throw `devic
 
 `stop()` is safe when inactive, and the same stream can start again later. Stop the stream and release its listener tokens when the owning app component is done.
 
-To test without hardware, check `glasses.services.voiceInvocation.hasConnectedClients` before calling `sendLaunchAppAction()`. Use `sendIncompleteAction()` to confirm malformed actions produce an error rather than an invocation.
+To test without hardware, check `glasses.services.voiceInvocation.hasConnectedApps` before calling `simulateLaunchAppAction()`. Use `simulateIncompleteAction()` to confirm malformed actions produce an error rather than an invocation.
 
 ## Availability
 

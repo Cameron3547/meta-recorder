@@ -1,6 +1,6 @@
 # Meta Wearables Device Access Toolkit for iOS
 
-[![Swift Package](https://img.shields.io/badge/Swift_Package-1.0.1-brightgreen?logo=swift&logoColor=white)](https://github.com/facebook/meta-wearables-dat-ios/tags)
+[![Swift Package](https://img.shields.io/badge/Swift_Package-1.1.0-brightgreen?logo=swift&logoColor=white)](https://github.com/meta/meta-wearables-dat-ios/tags)
 [![Docs](https://img.shields.io/badge/API_Reference-latest-blue?logo=meta)](https://wearables.developer.meta.com/docs/reference/ios_swift/dat/latest)
 
 The Meta Wearables Device Access Toolkit enables developers to utilize Meta's AI glasses to build hands-free wearable experiences into their mobile applications.
@@ -17,7 +17,7 @@ You can find an overview of the Wearables Developer Center [here](https://wearab
 Create an account to stay informed of all updates, report bugs and register your organization.
 Set up a project and release channel to share your integration with test users.
 
-For help, discussion about best practices or to suggest feature ideas visit our [discussions forum](https://github.com/facebook/meta-wearables-dat-ios/discussions).
+For help, discussion about best practices or to suggest feature ideas visit our [discussions forum](https://github.com/meta/meta-wearables-dat-ios/discussions).
 
 See the [changelog](CHANGELOG.md) for the latest updates.
 
@@ -26,9 +26,9 @@ See the [changelog](CHANGELOG.md) for the latest updates.
 The Wearables Device Access Toolkit is distributed as a [Swift Package](https://developer.apple.com/documentation/xcode/swift-packages).
 
 1. In Xcode, select **File** > **Add Package Dependencies...**
-1. Search for `https://github.com/facebook/meta-wearables-dat-ios` in the top right corner
+1. Search for `https://github.com/meta/meta-wearables-dat-ios` in the top right corner
 1. Select `meta-wearables-dat-ios`
-1. Set the version to one of the [available versions](https://github.com/facebook/meta-wearables-dat-ios/tags)
+1. Set the version to one of the [available versions](https://github.com/meta/meta-wearables-dat-ios/tags)
 1. Click **Add Package**
 1. Select the target to which you want to add the packages
 1. Click **Add Package**
@@ -79,24 +79,14 @@ Add or modify the following in your `Info.plist` file.
 ### Crash reporting
 
 The Wearables Device Access Toolkit can capture crashes originating from SDK code, store them locally,
-and chain with any existing crash handler your app installs. Crash reporting is **enabled by default**.
+and chain with any existing crash handler your app installs.
 
-To opt out, add a `CrashReporting` dictionary with an `OptOut` boolean set to `true` under the `MWDAT`
-key in your app's `Info.plist`:
+Crash reporting is controlled by the analytics opt-out setting:
 
-```XML
-<key>MWDAT</key>
-<dict>
-    <key>CrashReporting</key>
-    <dict>
-        <key>OptOut</key>
-        <true/>
-    </dict>
-</dict>
-```
+- **If analytics are enabled** (no `OptOut` or `OptOut = NO`/`<false/>`) → **Crash reporting is enabled**
+- **If analytics are disabled** (`OptOut = YES`/`<true/>`) → **Crash reporting is disabled**
 
-**Default behavior:** If the `OptOut` key is missing or set to `NO`/`<false/>`, crash reporting is
-**enabled**. Set it to `YES`/`<true/>` to disable SDK crash capture.
+Use `MWDAT > Analytics > OptOut` to control both analytics and crash reporting.
 
 ## AI-Assisted Development
 
@@ -109,13 +99,18 @@ This repository ships one public DAT knowledge base as a single plugin, plus fil
 | [Cursor](https://cursor.sh/) | `.cursor/rules/*.mdc` | Auto-loaded with glob-based triggers |
 | AGENTS.md-compatible tools | `AGENTS.md` | Portable fallback for agents that read `AGENTS.md` |
 | MCP-compatible editors | `https://mcp.developer.meta.com/wearables` | Connect as a remote HTTP MCP server; no authentication required |
+| MockDevice MCP | `plugins/mwdat-ios/mcp/mockdevice/mockdevice_mcp_server.py` | Registered when you install the plugin in Muse Code, Claude Code, or Codex |
 
 Muse Code, Claude Code, and Codex install from the plugin payload under `plugins/`. Copilot, Cursor, and `AGENTS.md` readers use the native file-based artifacts at repo root.
+
+The two MCP servers do different jobs. The remote server at `mcp.developer.meta.com/wearables` searches the published documentation. The MockDevice MCP runs locally and drives a simulated pair of glasses inside your app, so the assistant can verify its own changes without hardware. It needs Python 3.8+ and nothing else — no pip, uv, or node. Your app must start the MockDevice test server first by calling `startTestServer`; the `CameraAccess` sample does this in a debug build launched with `--ui-testing`. The MockDevice MCP sends nothing off your machine; the mock device events your app already logs record that the MCP drove them, and follow the same analytics opt-out. See the [MockDevice MCP guide](https://wearables.developer.meta.com/docs/develop/dat/ai-assisted-mockdevice-mcp/).
+
+If you're an AI coding agent in a session that's already running, a plugin you install now may not load until the next session. Read [`AGENTS.md`](AGENTS.md) instead: it carries the same guidance as the plugin's skills.
 
 ### Muse Code
 
 ```bash
-muse plugins marketplace add mwdat-ios-marketplace https://github.com/facebook/meta-wearables-dat-ios
+muse plugins marketplace add mwdat-ios-marketplace https://github.com/meta/meta-wearables-dat-ios
 muse plugins install mwdat-ios@mwdat-ios-marketplace
 muse plugins approve mwdat-ios
 ```
@@ -131,7 +126,7 @@ Muse Code also reads `AGENTS.md` from your project root with no setup at all.
 ### Claude Code
 
 ```bash
-claude plugin marketplace add facebook/meta-wearables-dat-ios
+claude plugin marketplace add meta/meta-wearables-dat-ios
 claude plugin install mwdat-ios@mwdat-ios-marketplace
 ```
 
@@ -144,7 +139,7 @@ Or use the helper script:
 ### Codex
 
 ```bash
-codex plugin marketplace add facebook/meta-wearables-dat-ios
+codex plugin marketplace add meta/meta-wearables-dat-ios
 codex plugin add mwdat-ios@mwdat-ios-marketplace
 ```
 
@@ -168,7 +163,7 @@ Use the installer when you want the repo-native file surfaces for other tools:
 Or run the helper remotely:
 
 ```bash
-curl -sL https://raw.githubusercontent.com/facebook/meta-wearables-dat-ios/main/install-skills.sh | bash
+curl -sL https://raw.githubusercontent.com/meta/meta-wearables-dat-ios/main/install-skills.sh | bash
 ```
 
 ### What's included
@@ -183,6 +178,7 @@ curl -sL https://raw.githubusercontent.com/facebook/meta-wearables-dat-ios/main/
 - **Speech** — Recognize on-device speech, handle partial/final results, and test with MockDeviceKit
 - **Voice Invocations** — Launch or activate an app from Hey Meta and acknowledge each action
 - **MockDevice testing** — Test without physical glasses using MockDeviceKit
+- **MockDevice MCP** — Drive a simulated device from the assistant to verify changes
 - **Session lifecycle** — Device session states, pause/resume, availability
 - **Permissions & registration** — App registration, camera permission flows
 - **Debugging** — Common issues, Developer Mode, version compatibility
@@ -190,7 +186,9 @@ curl -sL https://raw.githubusercontent.com/facebook/meta-wearables-dat-ios/main/
 - **DAT docs MCP** — Connect the hosted docs MCP server and search with `search_dat_docs`
 - **Sample app guide** — Building a complete DAT app
 
-For static reference context, point your AI tool at the [llms.txt endpoint](https://wearables.developer.meta.com/llms.txt?full=true). Installing the plugin registers `https://mcp.developer.meta.com/wearables` for live documentation search in Muse Code, Claude Code, and Codex. Other MCP-compatible editors can connect to that endpoint directly and use `search_dat_docs`. The public docs MCP server does not require authentication; do not configure tokens, OAuth, or custom authorization headers for it.
+For static reference context, point your AI tool at the [llms.txt index](https://wearables.developer.meta.com/llms.txt) and let it follow the links to the page it needs. Installing the plugin registers `https://mcp.developer.meta.com/wearables` for live documentation search in Muse Code, Claude Code, and Codex. Other MCP-compatible editors can connect to that endpoint directly and use `search_dat_docs`. The public docs MCP server does not require authentication; do not configure tokens, OAuth, or custom authorization headers for it.
+
+For hands-free verification, the bundled MockDevice MCP exposes `mock_*` tools that pair a device; set its power, wear, and hinge state; configure the camera feed; simulate capacitive touch, inputs, motion, and speech; set permission results; and read and tap the glasses display. Installing the plugin registers it in Muse Code, Claude Code, and Codex.
 
 ## License
 

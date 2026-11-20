@@ -33,22 +33,27 @@ struct MockDeviceScreen: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      header
+      PanelHeader(onClose: onClose)
       HairlineRule()
       ScrollView {
         VStack(alignment: .leading, spacing: theme.space.section) {
-          kitSection
+          KitSection(model: model)
           if model.uiState.hasSelection {
-            deviceSection
-            grantsSection
-            cameraSection
-            inputsSection
-            speechSection
-            motionSection
+            DeviceSection(model: model)
+            UpdatesSection(model: model)
+            GrantsSection(model: model)
+            CameraSection(
+              model: model,
+              isPickingVideo: $isPickingVideo,
+              isPickingPhoto: $isPickingPhoto
+            )
+            InputsSection(model: model)
+            SpeechSection(model: model)
+            MotionSection(model: model)
             if model.uiState.selectedDevice?.model.hasDisplay == true {
-              displaySection
+              DisplaySection(model: model)
             }
-            voiceSection
+            VoiceSection(model: model)
           }
           if let notice = model.uiState.notice {
             Text(notice)
@@ -71,8 +76,14 @@ struct MockDeviceScreen: View {
       if case .success(let url) = result { model.useCapturedPhoto(url) }
     }
   }
+}
 
-  private var header: some View {
+private struct PanelHeader: View {
+  @Environment(\.theme) private var theme
+
+  let onClose: () -> Void
+
+  var body: some View {
     HStack(spacing: theme.space.related) {
       Text("Mock Device Kit")
         .font(theme.type.title)
@@ -91,10 +102,16 @@ struct MockDeviceScreen: View {
     .padding(.trailing, theme.space.snug)
     .padding(.vertical, theme.space.snug)
   }
+}
 
-  // MARK: Kit
+// MARK: - Kit
 
-  private var kitSection: some View {
+private struct KitSection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+
+  var body: some View {
     VStack(alignment: .leading, spacing: theme.space.related) {
       PlateLabel(text: "Kit", color: theme.colors.gilt)
 
@@ -119,7 +136,7 @@ struct MockDeviceScreen: View {
       Text("Model for the next pair")
         .font(theme.type.label)
         .foregroundStyle(theme.colors.textSecondary)
-      choiceRow(MockGlassesModel.allCases, current: model.uiState.model, label: \.displayName) {
+      ChoiceRow(MockGlassesModel.allCases, current: model.uiState.model, label: \.displayName) {
         model.choose(model: $0)
       }
 
@@ -146,10 +163,16 @@ struct MockDeviceScreen: View {
       }
     }
   }
+}
 
-  // MARK: Device
+// MARK: - Device
 
-  private var deviceSection: some View {
+private struct DeviceSection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+
+  var body: some View {
     VStack(alignment: .leading, spacing: theme.space.related) {
       PlateLabel(text: "Device", color: theme.colors.gilt)
 
@@ -179,7 +202,7 @@ struct MockDeviceScreen: View {
       Text("Heat")
         .font(theme.type.label)
         .foregroundStyle(theme.colors.textSecondary)
-      choiceRow(
+      ChoiceRow(
         [GlassesThermalLevel.nominal, .elevated, .critical],
         current: model.uiState.thermal,
         label: { Self.thermalLabel($0) }
@@ -196,22 +219,79 @@ struct MockDeviceScreen: View {
     case .critical: "Critical"
     }
   }
+}
 
-  // MARK: Grants
+// MARK: - Updates
 
-  private var grantsSection: some View {
+private struct UpdatesSection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+
+  var body: some View {
     VStack(alignment: .leading, spacing: theme.space.related) {
-      PlateLabel(text: "Grants", color: theme.colors.gilt)
-      grantRow("Camera", access: model.uiState.cameraAccess) { model.setAccess(.camera, $0) }
-      grantRow("Microphone", access: model.uiState.microphoneAccess) { model.setAccess(.microphone, $0) }
+      PlateLabel(text: "Updates", color: theme.colors.gilt)
+
+      Text("Applies when the pair next connects, and to the next session it starts.")
+        .font(theme.type.label)
+        .foregroundStyle(theme.colors.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+
+      Toggle(
+        isOn: Binding(
+          get: { model.uiState.datAppUpdateRequired },
+          set: { model.setDATAppUpdateRequired($0) }
+        )
+      ) {
+        Text("Require DAT app update")
+          .font(theme.type.headline)
+          .foregroundStyle(theme.colors.textPrimary)
+      }
+      .tint(theme.colors.verdigris)
+
+      Toggle(
+        isOn: Binding(
+          get: { model.uiState.firmwareUpdateRequired },
+          set: { model.setFirmwareUpdateRequired($0) }
+        )
+      ) {
+        Text("Require firmware update")
+          .font(theme.type.headline)
+          .foregroundStyle(theme.colors.textPrimary)
+      }
+      .tint(theme.colors.verdigris)
     }
   }
+}
 
-  private func grantRow(
-    _ title: String,
-    access: GlassesAccess,
-    onSet: @escaping (GlassesAccess) -> Void
-  ) -> some View {
+// MARK: - Grants
+
+private struct GrantsSection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: theme.space.related) {
+      PlateLabel(text: "Grants", color: theme.colors.gilt)
+      GrantRow(title: "Camera", access: model.uiState.cameraAccess) {
+        model.setAccess(.camera, $0)
+      }
+      GrantRow(title: "Microphone", access: model.uiState.microphoneAccess) {
+        model.setAccess(.microphone, $0)
+      }
+    }
+  }
+}
+
+private struct GrantRow: View {
+  @Environment(\.theme) private var theme
+
+  let title: String
+  let access: GlassesAccess
+  let onSet: (GlassesAccess) -> Void
+
+  var body: some View {
     Toggle(
       isOn: Binding(
         get: { access == .granted },
@@ -224,10 +304,18 @@ struct MockDeviceScreen: View {
     }
     .tint(theme.colors.verdigris)
   }
+}
 
-  // MARK: Camera
+// MARK: - Camera
 
-  private var cameraSection: some View {
+private struct CameraSection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+  @Binding var isPickingVideo: Bool
+  @Binding var isPickingPhoto: Bool
+
+  var body: some View {
     VStack(alignment: .leading, spacing: theme.space.related) {
       PlateLabel(text: "Camera", color: theme.colors.gilt)
       Text("What the stream shows, and what a capture comes back with. Video must be H.265.")
@@ -242,10 +330,16 @@ struct MockDeviceScreen: View {
       }
     }
   }
+}
 
-  // MARK: Inputs
+// MARK: - Inputs
 
-  private var inputsSection: some View {
+private struct InputsSection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+
+  var body: some View {
     VStack(alignment: .leading, spacing: theme.space.related) {
       PlateLabel(text: "Inputs", color: theme.colors.gilt)
       FlowLayout(spacing: theme.space.snug) {
@@ -264,13 +358,19 @@ struct MockDeviceScreen: View {
       }
     }
   }
+}
 
-  // MARK: Speech
+// MARK: - Speech
 
-  private var speechSection: some View {
+private struct SpeechSection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+
+  var body: some View {
     VStack(alignment: .leading, spacing: theme.space.related) {
       PlateLabel(text: "Speech", color: theme.colors.gilt)
-      choiceRow(
+      ChoiceRow(
         MockSpeechSource.allCases,
         current: model.uiState.speechSource,
         label: { $0 == .injected ? "Typed here" : "Phone's recogniser" }
@@ -290,25 +390,37 @@ struct MockDeviceScreen: View {
       }
     }
   }
+}
 
-  // MARK: Motion
+// MARK: - Motion
 
-  private var motionSection: some View {
+private struct MotionSection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+
+  var body: some View {
     VStack(alignment: .leading, spacing: theme.space.related) {
       PlateLabel(text: "Head", color: theme.colors.gilt)
-      choiceRow(MockMotionPose.allCases, current: model.uiState.pose, label: \.displayName) {
+      ChoiceRow(MockMotionPose.allCases, current: model.uiState.pose, label: \.displayName) {
         model.setPose($0)
       }
     }
   }
+}
 
-  // MARK: Display
+// MARK: - Display
 
-  /// The simulated panel, drawn by the kit's own renderer and kept live by it.
-  ///
-  /// Identified by the pair: the view belongs to the pair it was made for, so a new selection
-  /// has to make a new one rather than keep showing the last pair's panel.
-  private var displaySection: some View {
+/// The simulated panel, drawn by the kit's own renderer and kept live by it.
+///
+/// Identified by the pair: the view belongs to the pair it was made for, so a new selection
+/// has to make a new one rather than keep showing the last pair's panel.
+private struct DisplaySection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+
+  var body: some View {
     VStack(alignment: .leading, spacing: theme.space.related) {
       PlateLabel(text: "Display", color: theme.colors.gilt)
       MockDisplayPreview { model.displayPreview() }
@@ -324,7 +436,7 @@ struct MockDeviceScreen: View {
         Text("Chrome preview")
           .font(theme.type.label)
           .foregroundStyle(theme.colors.textSecondary)
-        displayServerStep(number: 1, text: "Open the preview link in Chrome") {
+        DisplayServerStep(number: 1, text: "Open the preview link in Chrome") {
           HStack(spacing: theme.space.related) {
             Text(verbatim: previewURL)
               .font(theme.type.caption.monospaced())
@@ -336,7 +448,7 @@ struct MockDeviceScreen: View {
             }
           }
         }
-        displayServerStep(
+        DisplayServerStep(
           number: 2,
           text: "Enable the Meta Ray-Ban Display Simulator extension in Chrome"
         ) {
@@ -345,12 +457,16 @@ struct MockDeviceScreen: View {
       }
     }
   }
+}
 
-  private func displayServerStep<Detail: View>(
-    number: Int,
-    text: String,
-    @ViewBuilder detail: () -> Detail
-  ) -> some View {
+private struct DisplayServerStep<Detail: View>: View {
+  @Environment(\.theme) private var theme
+
+  let number: Int
+  let text: String
+  @ViewBuilder let detail: Detail
+
+  var body: some View {
     HStack(alignment: .top, spacing: theme.space.related) {
       Text(verbatim: "\(number).")
         .font(theme.type.label.monospacedDigit())
@@ -360,30 +476,52 @@ struct MockDeviceScreen: View {
         Text(text)
           .font(theme.type.label)
           .foregroundStyle(theme.colors.textPrimary)
-        detail()
+        detail
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
+}
 
-  // MARK: Voice
+// MARK: - Voice
 
-  private var voiceSection: some View {
+private struct VoiceSection: View {
+  @Environment(\.theme) private var theme
+
+  let model: MockDeviceViewModel
+
+  var body: some View {
     VStack(alignment: .leading, spacing: theme.space.related) {
       PlateLabel(text: "Voice", color: theme.colors.gilt)
       ControlButton(title: "\u{201C}Hey Meta, open BirdSpotter\u{201D}") { model.simulateVoiceLaunch() }
     }
   }
+}
 
-  // MARK: -
+// MARK: - Pieces
 
-  /// One-of-many, as chips: the chosen one in the answer tone, the rest quiet.
-  private func choiceRow<Choice: Hashable>(
+/// One-of-many, as chips: the chosen one in the answer tone, the rest quiet.
+private struct ChoiceRow<Choice: Hashable>: View {
+  @Environment(\.theme) private var theme
+
+  let choices: [Choice]
+  let current: Choice
+  let label: (Choice) -> String
+  let onPick: (Choice) -> Void
+
+  init(
     _ choices: [Choice],
     current: Choice,
     label: @escaping (Choice) -> String,
     onPick: @escaping (Choice) -> Void
-  ) -> some View {
+  ) {
+    self.choices = choices
+    self.current = current
+    self.label = label
+    self.onPick = onPick
+  }
+
+  var body: some View {
     FlowLayout(spacing: theme.space.snug) {
       ForEach(choices, id: \.self) { choice in
         Button {
@@ -521,6 +659,8 @@ struct PreviewMockDevice: MockDeviceRepository {
   func simulateSpeechError(_ id: String, message: String) {}
   func simulateSpeechCompletion(_ id: String) {}
   func setMotionPose(_ id: String, _ pose: MockMotionPose) {}
+  func setDATAppUpdateRequirementEnabled(_ id: String, _ enabled: Bool) {}
+  func setFirmwareUpdateRequirementEnabled(_ id: String, _ enabled: Bool) {}
   func startDisplayServer() async -> UInt16? { nil }
   func stopDisplayServer() async {}
   func displayPreview(_ id: String) -> UIView? { nil }

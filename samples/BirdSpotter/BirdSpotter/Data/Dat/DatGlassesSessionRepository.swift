@@ -543,6 +543,16 @@ nonisolated final class DatGlassesSessionRepository: GlassesSessionRepository, @
     }
   }
 
+  func openFirmwareUpdate() async throws {
+    BirdLog.info(.glasses, "glasses — opening firmware update in Meta AI")
+    try await Wearables.shared.openFirmwareUpdate()
+  }
+
+  func openDATGlassesAppUpdate() async throws {
+    BirdLog.info(.glasses, "glasses — opening DAT app update in Meta AI")
+    try await Wearables.shared.openDATGlassesAppUpdate()
+  }
+
   /// One photograph through the running shutter, for ``DatGlassesCameraRepository``.
   ///
   /// The ask and the answer are separate: `capturePhoto` fires, and the finished image lands
@@ -684,6 +694,9 @@ nonisolated final class DatGlassesSessionRepository: GlassesSessionRepository, @
     // camera that is already where it is going to be says nothing at all, and "no camera
     // line on the log" is otherwise impossible to tell from "the camera never came up".
     BirdLog.debug(.glasses, "camera — attached at \(String(describing: camera.state))")
+    // Seeded from the same direct read: the publisher announces changes only, so a camera attached
+    // already started never announces, leaving the flag false and every revival behind it dead.
+    if camera.state == .started { lock.withLock { cameraHasStarted = true } }
     observePhotoCaptures(camera, announcingTo: continuation)
     if carriesAudio { observeAudio(on: camera.stream) }
 
@@ -810,6 +823,43 @@ nonisolated final class DatGlassesSessionRepository: GlassesSessionRepository, @
     return true
   }
 
+  /// Starts the stream again after a photograph, retrying until it reaches `streaming`.
+  ///
+  /// **`start()` answers on the state publisher and nowhere else, so the only way to know whether
+  /// it took is to look.** A camera that went down under it is left to ``reviveCamera()``.
+  ///
+  /// - Returns: Whether the stream is carrying frames again.
+  private func restartStream(_ camera: Camera) async -> Bool {
+    for attempt in 1...streamRestartAttempts {
+      if attempt > 1 { try? await Task.sleep(for: streamRestartRetryDelay) }
+      guard lock.withLock({ activeCamera != nil }) else { return false }
+      guard camera.state == .started else {
+        BirdLog.error(.glasses, "camera stream — the camera went down before the stream could come back")
+        return false
+      }
+      BirdLog.info(
+        .glasses,
+        "camera stream — asking it back after the photograph (\(attempt) of \(streamRestartAttempts))"
+      )
+      camera.stream.start()
+      let deadline = ContinuousClock.now + streamRestartTimeout
+      while camera.stream.state != .streaming, camera.state == .started, ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      if camera.stream.state == .streaming {
+        BirdLog.info(.glasses, "camera stream — back up after the photograph")
+        return true
+      }
+      BirdLog.warning(
+        .glasses,
+        "camera stream — did not come back (stream \(String(describing: camera.stream.state)), "
+          + "camera \(String(describing: camera.state)))"
+      )
+    }
+    BirdLog.error(.glasses, "camera stream — would not come back after the photograph")
+    return false
+  }
+
   /// Starts the stream again once a photograph has finished crossing, however it ended — see
   /// ``setStreamAsideForPhoto(_:)``. A session that ended in the meantime has no stream to bring
   /// back.
@@ -826,8 +876,16 @@ nonisolated final class DatGlassesSessionRepository: GlassesSessionRepository, @
     audioTokens.clear()
     lock.withLock { audioHeardSinceStart = false }
     observeAudio(on: camera.stream)
-    BirdLog.info(.glasses, "camera stream — back up after the photograph")
-    camera.stream.start()
+    guard await restartStream(camera) else {
+      // The microphone rides the stream, so a restart that never took means the session is deaf.
+      // Say so now rather than waiting out ``audioRevivalPatience`` for a silence already known.
+      lock.withLock {
+        audioRevival?.cancel()
+        audioRevival = nil
+      }
+      finishAudioListeners(throwing: AudioCaptureError.interrupted)
+      return
+    }
     // **A restart that never speaks again must not leave the session deaf.** Whether the
     // stream comes back with its audio is the one thing about this path nobody has watched
     // on hardware, and a stream that returns frames but no buffers looks exactly like a
@@ -1617,7 +1675,8 @@ nonisolated final class DatGlassesSessionRepository: GlassesSessionRepository, @
     }
     guard lock.withLock({ displayPatience == nil }) else { return }
 
-    let patience = Task { [self] in
+    let patience = Task { [weak self] in
+      guard let self else { return }
       guard let identifier = lock.withLock({ activeDeviceIdentifier }),
         let device = Wearables.shared.deviceForIdentifier(identifier),
         device.supportsDisplay()
@@ -2181,6 +2240,17 @@ private nonisolated let streamSetAsideTimeout = Duration.seconds(2)
 /// How long a stream started again after a photograph gets to deliver a buffer before its
 /// listeners are handed back to the phone — see ``DatGlassesSessionRepository``.
 private nonisolated let audioRevivalPatience = Duration.seconds(5)
+
+/// How long to wait between refused attempts to start the stream after a photograph. The first
+/// attempt is not delayed.
+private nonisolated let streamRestartRetryDelay = Duration.milliseconds(500)
+
+/// How long a stream asked back after a photograph gets to reach `streaming` before the ask is
+/// considered not to have taken.
+private nonisolated let streamRestartTimeout = Duration.seconds(5)
+
+/// How many times the stream is asked back after a photograph before the microphone is given up on.
+private nonisolated let streamRestartAttempts = 3
 
 private extension CaptureResolution {
   /// The domain's size on the capability's own ladder. The two lists are the same four

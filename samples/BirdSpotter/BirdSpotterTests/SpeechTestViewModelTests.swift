@@ -79,4 +79,143 @@ struct SpeechTestViewModelTests {
 
     #expect(state.heard.first?.confidence == nil)
   }
+
+  // MARK: - The microphone grant
+
+  @MainActor
+  @Test func startingWithoutTheMicrophoneGrantSaysSoAndOpensNoSession() async {
+    // Without it the glasses refuse the recogniser as `unavailable`, which reads as a pair
+    // that cannot transcribe at all. The grant is the answer, and it is known before asking.
+    let glasses = FakeSpeechTestGlasses(microphone: .denied)
+    let model = SpeechTestViewModel(glassesSession: glasses, glassesSpeech: FakeSpeechTestSpeech())
+
+    model.start()
+    await Self.settle(until: model.uiState.failure != nil)
+
+    #expect(model.uiState.failure == SpeechTestUiState.microphoneDeniedMessage)
+    #expect(model.uiState.isMicrophoneDenied)
+    #expect(!model.uiState.isRunning)
+    #expect(glasses.sessionsOpened == 0)
+  }
+
+  @MainActor
+  @Test func startingWithTheMicrophoneGrantOpensTheSession() async {
+    let glasses = FakeSpeechTestGlasses(microphone: .granted)
+    let model = SpeechTestViewModel(glassesSession: glasses, glassesSpeech: FakeSpeechTestSpeech())
+
+    model.start()
+    await Self.settle(until: glasses.sessionsOpened > 0)
+    model.stop()
+
+    #expect(glasses.sessionsOpened == 1)
+    #expect(model.uiState.failure == nil)
+    #expect(!model.uiState.isMicrophoneDenied)
+  }
+
+  @MainActor
+  @Test func aGrantThatCouldNotBeReadYetGoesAheadWithTheSession() async {
+    // `unknown` is no link to ask over, not a refusal — the session says what is wrong itself.
+    let glasses = FakeSpeechTestGlasses(microphone: .unknown)
+    let model = SpeechTestViewModel(glassesSession: glasses, glassesSpeech: FakeSpeechTestSpeech())
+
+    model.start()
+    await Self.settle(until: glasses.sessionsOpened > 0)
+    model.stop()
+
+    #expect(glasses.sessionsOpened == 1)
+    #expect(!model.uiState.isMicrophoneDenied)
+  }
+
+  @MainActor
+  @Test func anUnavailableRecogniserWithoutTheGrantIsPutDownToTheGrant() async {
+    // Read `unknown` before the link was up, refused once the glasses were asked.
+    let glasses = FakeSpeechTestGlasses(microphone: .unknown, thenMicrophone: .denied)
+    let speech = FakeSpeechTestSpeech(states: [.starting, .unavailable])
+    let model = SpeechTestViewModel(glassesSession: glasses, glassesSpeech: speech)
+
+    model.start()
+    await Self.settle(until: model.uiState.isMicrophoneDenied)
+    model.stop()
+
+    #expect(model.uiState.speechState == .unavailable)
+    #expect(model.uiState.failure == SpeechTestUiState.microphoneDeniedMessage)
+  }
+
+  @MainActor
+  @Test func anUnavailableRecogniserWithTheGrantIsLeftToTheHardware() async {
+    let glasses = FakeSpeechTestGlasses(microphone: .granted)
+    let speech = FakeSpeechTestSpeech(states: [.starting, .unavailable])
+    let model = SpeechTestViewModel(glassesSession: glasses, glassesSpeech: speech)
+
+    model.start()
+    await Self.settle(until: model.uiState.speechState == .unavailable && glasses.reads >= 2)
+    model.stop()
+
+    #expect(!model.uiState.isMicrophoneDenied)
+    #expect(model.uiState.failure == nil)
+  }
+
+  /// Bounded, so a condition that never arrives fails the expectation rather than hanging.
+  @MainActor
+  private static func settle(until condition: @autoclosure () -> Bool) async {
+    for _ in 0..<200 where !condition() {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+  }
+}
+
+/// Glasses whose microphone grant reads as scripted — `microphone` first, `thenMicrophone` on
+/// every read after — and whose session opens and holds until the collector hangs up.
+private final class FakeSpeechTestGlasses: GlassesSessionRepository, @unchecked Sendable {
+  private let lock = NSLock()
+  private let first: GlassesAccess
+  private let then: GlassesAccess
+  private var _reads = 0
+  private var _sessionsOpened = 0
+
+  var reads: Int { lock.withLock { _reads } }
+  var sessionsOpened: Int { lock.withLock { _sessionsOpened } }
+
+  init(microphone: GlassesAccess, thenMicrophone: GlassesAccess? = nil) {
+    first = microphone
+    then = thenMicrophone ?? microphone
+  }
+
+  func registrationStateStream() -> AsyncStream<GlassesRegistrationState> {
+    AsyncStream { $0.yield(.registered) }
+  }
+
+  func deviceInfoStream() -> AsyncStream<GlassesDeviceInfo?> {
+    AsyncStream(GlassesDeviceInfo?.self) { $0.finish() }
+  }
+
+  func sessionStream() -> AsyncThrowingStream<GlassesSessionState, Error> {
+    lock.withLock { _sessionsOpened += 1 }
+    return AsyncThrowingStream { $0.yield(.started) }
+  }
+
+  func access(_ permission: GlassesPermission) async -> GlassesAccess {
+    lock.withLock {
+      defer { _reads += 1 }
+      return _reads == 0 ? first : then
+    }
+  }
+
+  func openFirmwareUpdate() async throws {}
+  func openDATGlassesAppUpdate() async throws {}
+}
+
+/// A recogniser that reports `states` and then holds, and hears nothing.
+private struct FakeSpeechTestSpeech: GlassesSpeechRepository {
+  var states: [GlassesSpeechState] = [.idle]
+
+  func transcriptionStream() -> AsyncStream<Transcription> {
+    AsyncStream { _ in }
+  }
+
+  func speechStateStream() -> AsyncStream<GlassesSpeechState> {
+    AsyncStream { continuation in
+      for state in states { continuation.yield(state) }
+    }
+  }
 }

@@ -30,17 +30,12 @@
 		<key>Analytics</key>
 		<dict>
 			<key>OptOut</key>
-			<true/>
+			<false/>
 		</dict>
 		<key>AppLinkURLScheme</key>
 		<string>birdspotter://</string>
 		<key>ClientToken</key>
 		<string>0</string>
-		<key>CrashReporting</key>
-		<dict>
-			<key>OptOut</key>
-			<true/>
-		</dict>
 		<key>MetaAppID</key>
 		<string>0</string>
 		<key>TeamID</key>
@@ -50,6 +45,12 @@
 	<string>BirdSpotter links with your Meta AI glasses over Bluetooth, so a session can spot through their camera.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>BirdSpotter uses the camera for real-time identification — point it at a bird to put a name to it.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>This lets your phone find and connect to your glasses over Wi-Fi.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_bonjour._tcp</string>
+	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>BirdSpotter stamps each sighting with where you saw the bird, so your journal remembers the spot.</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -70,7 +71,6 @@
 		<string>audio</string>
 		<string>bluetooth-central</string>
 		<string>bluetooth-peripheral</string>
-		<string>external-accessory</string>
 		<string>fetch</string>
 	</array>
 	<key>UILaunchScreen</key>
@@ -80,9 +80,5 @@
 		<key>UIImageName</key>
 		<string>LaunchBadge</string>
 	</dict>
-	<key>UISupportedExternalAccessoryProtocols</key>
-	<array>
-		<string>com.meta.ar.wearable</string>
-	</array>
 </dict>
 </plist>
