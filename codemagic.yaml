@@ -1,6 +1,6 @@
 workflows:
   meta-recorder-bluetooth:
-    name: Meta Recorder - Bluetooth test build
+    name: Meta Recorder - Recording v2
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
@@ -54,6 +54,6 @@ workflows:
           fi
           codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP"
           cd dist
-          ditto -c -k --keepParent Payload MetaRecorder-Bluetooth.ipa
+          ditto -c -k --keepParent Payload MetaRecorder-v2.ipa
     artifacts:
-      - dist/MetaRecorder-Bluetooth.ipa
+      - dist/MetaRecorder-v2.ipa
