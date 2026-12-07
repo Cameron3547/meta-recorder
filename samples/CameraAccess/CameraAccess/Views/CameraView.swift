@@ -321,7 +321,7 @@ struct CameraView: View {
   private var captureControlsEnabled: Bool { viewModel.isStreaming }
   /// Record/Stop stays available while recording even if the stream is paused, so a
   /// pause can't trap an in-progress recording; starting still needs a live stream.
-  private var recordControlEnabled: Bool { viewModel.isStreaming || viewModel.isRecording }
+  private var recordControlEnabled: Bool { (viewModel.isStreaming || viewModel.isRecording) && !viewModel.isFinalizingRecording }
   /// Mic additionally locks once recording starts — the audio setting can't change
   /// mid-take.
   private var micEnabled: Bool { viewModel.isStreaming && !viewModel.isRecording }
@@ -486,6 +486,7 @@ struct CameraView: View {
     }
     .disabled(!micEnabled)
     .opacity(micEnabled ? 1 : 0.35)
+    .accessibilityLabel("iPhone microphone")
     .accessibilityIdentifier("mic_toggle")
   }
 
