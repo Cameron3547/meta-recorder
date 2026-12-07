@@ -1,11 +1,22 @@
 workflows:
-  meta-recorder-ios:
-    name: Meta Recorder - iPhone test build
+  meta-recorder-bluetooth:
+    name: Meta Recorder - Bluetooth test build
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
       xcode: "26.4"
     scripts:
+      - name: Configure Bluetooth Classic transport
+        script: |
+          set -euo pipefail
+          PLIST=samples/CameraAccess/CameraAccess/Info.plist
+          ENT=samples/CameraAccess/CameraAccess/CameraAccess.entitlements
+          /usr/libexec/PlistBuddy -c 'Add :UIBackgroundModes: string external-accessory' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :UISupportedExternalAccessoryProtocols array' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :UISupportedExternalAccessoryProtocols:0 string com.meta.ar.wearable' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.networking.HotspotConfiguration' "$ENT"
+          /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.networking.wifi-info' "$ENT"
+          plutil -lint "$PLIST" "$ENT"
       - name: Build CameraAccess for iPhone
         script: |
           set -euo pipefail
@@ -31,8 +42,7 @@ workflows:
           mkdir -p dist/Payload
           ditto "$APP" dist/Payload/CameraAccess.app
           APP="$CM_BUILD_DIR/dist/Payload/CameraAccess.app"
-          # Preserve the requested Wi-Fi entitlements for the sideloading tool.
-          # The final signer must obtain a provisioning profile authorizing them.
+          # Bluetooth test does not request Wi-Fi capabilities.
           ENTITLEMENTS="$CM_BUILD_DIR/dist/sideload.entitlements"
           cp samples/CameraAccess/CameraAccess/CameraAccess.entitlements "$ENTITLEMENTS"
           /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$ENTITLEMENTS"
@@ -44,6 +54,6 @@ workflows:
           fi
           codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP"
           cd dist
-          ditto -c -k --keepParent Payload MetaRecorder.ipa
+          ditto -c -k --keepParent Payload MetaRecorder-Bluetooth.ipa
     artifacts:
-      - dist/MetaRecorder.ipa
+      - dist/MetaRecorder-Bluetooth.ipa
