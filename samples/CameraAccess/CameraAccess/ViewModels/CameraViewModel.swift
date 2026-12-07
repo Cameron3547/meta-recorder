@@ -10,6 +10,7 @@ import AVFoundation
 import MWDATCamera
 import MWDATCore
 import Observation
+import Photos
 import SwiftUI
 import UIKit
 
@@ -77,11 +78,12 @@ final class CameraViewModel {
   // MARK: - Video recording
 
   var isRecording: Bool = false
+  private(set) var isFinalizingRecording: Bool = false
   /// Wall-clock start of the active recording (first written frame), mirrored from the
   /// recorder. Drives the isolated `RecordingTimerLabel`'s `TimelineView`, so the timer
   /// counts continuously — including through a stream pause. `nil` when not recording.
   var recordingStartDate: Date?
-  /// Whether to record the glasses-microphone (Bluetooth HFP) audio into videos
+  /// Whether to record the iPhone microphone audio into videos
   /// (sound-in-video). Toggled from the mic button shown while streaming.
   var includeAudioInStream: Bool = true
   /// Mic denied — iOS won't re-prompt. Drives the toggle's disabled look + tap-to-Settings.
@@ -327,12 +329,12 @@ final class CameraViewModel {
   private func beginStream(on session: DeviceSession) {
     guard camera == nil else { return }
     // hvc1 (compressed HEVC) so frames can be written to file in passthrough mode.
-    // Glasses-mic (Bluetooth HFP) audio for sound-in-video is captured app-side by
+    // Built-in iPhone microphone audio is captured app-side by
     // AudioCaptureHandler, so the SDK stream needs only the public video config (no audio codec).
     let config = StreamConfiguration(
       videoCodec: VideoCodec.hvc1,
-      resolution: StreamingResolution.low,
-      frameRate: 24
+      resolution: StreamingResolution.medium,
+      frameRate: 30
     )
 
     do {
@@ -390,13 +392,11 @@ final class CameraViewModel {
   }
 
   func startVideoRecording() {
-    guard isStreaming, !isRecording else { return }
+    guard isStreaming, !isRecording, !isFinalizingRecording else { return }
     // Flip the intent flag synchronously so the toggle and UI don't lag the
     // frame-driven recorder; the file starts on the next frame.
     isRecording = true
-    // If the glasses mic isn't available, flip the mic off so the button reflects that this
-    // recording is video-only (the phone mic is never used). Left off afterward — the user can
-    // re-tap the mic to turn it back on.
+    // If the phone mic is unavailable, switch the mic toggle off for video-only capture.
     videoRecorder.prepareToStart(includeAudio: includeAudioInStream) { [weak self] in
       Task { @MainActor in self?.includeAudioInStream = false }
     }
@@ -405,6 +405,8 @@ final class CameraViewModel {
   func stopVideoRecording() async {
     guard isRecording else { return }
     isRecording = false
+    isFinalizingRecording = true
+    defer { isFinalizingRecording = false }
     recordingStartDate = nil
     // The writer starts on the first frame after the shutter opens. If stop lands
     // before that frame arrives, wait briefly (shutter still open) so even a quick
@@ -417,13 +419,48 @@ final class CameraViewModel {
     // Show a preview/share sheet (mirrors the photo flow) for the finalized file.
     switch await videoRecorder.stopRecording() {
     case .completed(let url):
-      activePreview = .video(url)
+      await autoSaveRecording(url)
     case .noRecording:
       // Reached only after the intent guard + start wait, so while streaming this
       // means the recording never started (e.g. the writer failed to start).
       showError("Couldn't start recording. Try again.")
     case .failed:
       showError("Recording couldn't be saved. Try again.")
+    }
+  }
+
+  /// Keep a durable local copy before exporting to Photos. If access is denied
+  /// or Photos fails, the recording remains available in Files.
+  private func autoSaveRecording(_ temporaryURL: URL) async {
+    let manager = FileManager.default
+    guard let documents = manager.urls(for: .documentDirectory, in: .userDomainMask).first else {
+      activePreview = .video(temporaryURL)
+      showError("Couldn't access local storage. Use Share to save this recording.")
+      return
+    }
+    let folder = documents.appendingPathComponent("Recordings", isDirectory: true)
+    let localURL = folder.appendingPathComponent(temporaryURL.lastPathComponent)
+    do {
+      try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+      try manager.moveItem(at: temporaryURL, to: localURL)
+    } catch {
+      activePreview = .video(temporaryURL)
+      showError("Couldn't save to Files. Use Share to keep this recording.")
+      return
+    }
+
+    let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+    guard permission == .authorized || permission == .limited else {
+      showError("Photos access not granted. Recording saved in Files > On My iPhone > Camera Access > Recordings.")
+      return
+    }
+    do {
+      try await PHPhotoLibrary.shared().performChanges {
+        _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
+      }
+      try? manager.removeItem(at: localURL)
+    } catch {
+      showError("Couldn't export to Photos. Recording saved in Files > On My iPhone > Camera Access > Recordings.")
     }
   }
 
