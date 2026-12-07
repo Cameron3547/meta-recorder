@@ -1,0 +1,49 @@
+workflows:
+  meta-recorder-ios:
+    name: Meta Recorder - iPhone test build
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: "26.4"
+    scripts:
+      - name: Build CameraAccess for iPhone
+        script: |
+          set -euo pipefail
+          xcodebuild \
+            -project samples/CameraAccess/CameraAccess.xcodeproj \
+            -scheme CameraAccess \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PRODUCT_BUNDLE_IDENTIFIER=uk.co.bydit.metarecorder \
+            META_APP_ID=0 \
+            build
+      - name: Package IPA for local signing
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          APP="$CM_BUILD_DIR/build/Build/Products/Release-iphoneos/CameraAccess.app"
+          test -d "$APP"
+          mkdir -p dist/Payload
+          ditto "$APP" dist/Payload/CameraAccess.app
+          APP="$CM_BUILD_DIR/dist/Payload/CameraAccess.app"
+          # Preserve the requested Wi-Fi entitlements for the sideloading tool.
+          # The final signer must obtain a provisioning profile authorizing them.
+          ENTITLEMENTS="$CM_BUILD_DIR/dist/sideload.entitlements"
+          cp samples/CameraAccess/CameraAccess/CameraAccess.entitlements "$ENTITLEMENTS"
+          /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$ENTITLEMENTS"
+          if [ -d "$APP/Frameworks" ]; then
+            find "$APP/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 |
+              while IFS= read -r -d '' item; do
+                codesign --force --sign - "$item"
+              done
+          fi
+          codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP"
+          cd dist
+          ditto -c -k --keepParent Payload MetaRecorder.ipa
+    artifacts:
+      - dist/MetaRecorder.ipa
