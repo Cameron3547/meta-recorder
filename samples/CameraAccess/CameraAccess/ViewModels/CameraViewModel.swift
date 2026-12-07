@@ -455,13 +455,21 @@ final class CameraViewModel {
       return
     }
     do {
-      try await PHPhotoLibrary.shared().performChanges {
-        _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
-      }
+      try await Self.exportVideoToPhotos(localURL)
       try? manager.removeItem(at: localURL)
     } catch {
       showError("Couldn't export to Photos. Recording saved in Files > On My iPhone > Camera Access > Recordings.")
     }
+  }
+
+  /// PhotoKit runs its change block on its own queue, not the main actor.
+  /// Explicitly keep the closure nonisolated and Sendable for Swift 6.
+  nonisolated private static func exportVideoToPhotos(_ url: URL) async throws {
+    let change: @Sendable () -> Void = {
+      let request = PHAssetCreationRequest.forAsset()
+      request.addResource(with: .video, fileURL: url, options: nil)
+    }
+    try await PHPhotoLibrary.shared().performChanges(change)
   }
 
   // MARK: - Dismissers
