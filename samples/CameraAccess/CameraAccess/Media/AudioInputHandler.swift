@@ -10,9 +10,8 @@ import AVFoundation
 import UIKit
 import os
 
-/// Drives the glasses microphone over Bluetooth HFP: engine setup, forcing the glasses HFP
-/// route as the input, interruption and app-lifecycle handling. Audio is captured only when
-/// the glasses HFP mic is the active input — the phone mic is never used, even as a fallback.
+/// Captures the iPhone's built-in microphone without Bluetooth hands-free audio.
+/// Handles interruptions and route changes; falls back to video-only if unavailable.
 /// Thread-safe via `OSAllocatedUnfairLock`.
 ///
 /// Locking discipline: the lock guards state only. Every `AVAudioEngine` /
@@ -33,7 +32,7 @@ final class AudioInputHandler: Sendable {
     var foregroundObserver: NSObjectProtocol?
     var isListening: Bool = false
     var wasListeningBeforeInterruption: Bool = false
-    var isBluetoothConnected: Bool = false
+    var isBuiltInMicActive: Bool = false
     var onAudioBuffer: (@Sendable ([Float], Int, AudioStreamBasicDescription) -> Void)?
     var onInterruptionResume: (() -> Void)?
     // Fired when a configure pass finds no glasses HFP mic, so the app can reflect mic-off.
@@ -81,7 +80,7 @@ final class AudioInputHandler: Sendable {
   }
 
   func setupInput() {
-    configureBluetooth()
+    configurePhoneMic()
   }
 
   func startListening() {
@@ -113,7 +112,7 @@ final class AudioInputHandler: Sendable {
 
     engine.stop()
     engine.inputNode.removeTap(onBus: 0)
-    // Terminal stop: deactivate the shared session we claimed in configureBluetooth()
+    // Terminal stop: deactivate the shared session we claimed in configurePhoneMic()
     // so other apps' audio can resume (.notifyOthersOnDeactivation prompts them).
     do {
       try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -212,19 +211,15 @@ final class AudioInputHandler: Sendable {
   private func handleRouteChange(reason: AVAudioSession.RouteChangeReason) {
     switch reason {
     case .newDeviceAvailable, .oldDeviceUnavailable:
-      // The glasses connected or dropped. While capturing, re-run the full configure path so
-      // we re-select the glasses HFP mic — or fall back to video-only — but never the phone
-      // mic. `attemptAudioReset()` reconfigures and re-gates the tap; `configureBluetooth()`
-      // then reports availability. These reasons come from hardware, not our own config
-      // calls, so there's no reconfigure loop.
+      // Re-select the phone microphone after a hardware route change.
       let isListening = state.withLockUnchecked { $0.isListening }
       if isListening {
         attemptAudioReset()
       } else {
-        updateBluetoothStatus()
+        updateMicStatus()
       }
     case .categoryChange, .override, .wakeFromSleep, .routeConfigurationChange:
-      updateBluetoothStatus()
+      updateMicStatus()
     case .unknown, .noSuitableRouteForCategory:
       break
     @unknown default:
@@ -233,11 +228,11 @@ final class AudioInputHandler: Sendable {
   }
 
   private func resumeAudioInput() {
-    let (bluetoothConnected, resumeCallback) = state.withLockUnchecked { state in
-      (state.isBluetoothConnected, state.onInterruptionResume)
+    let (phoneMicActive, resumeCallback) = state.withLockUnchecked { state in
+      (state.isBuiltInMicActive, state.onInterruptionResume)
     }
 
-    if !bluetoothConnected {
+    if !phoneMicActive {
       // attemptAudioReset() restarts the engine if it was listening, so don't also
       // call startListening() here — that would double-start it.
       attemptAudioReset()
@@ -258,9 +253,9 @@ final class AudioInputHandler: Sendable {
   }
 
   private func handleAppWillEnterForeground() {
-    let bluetoothConnected = state.withLockUnchecked { $0.isBluetoothConnected }
+    let phoneMicActive = state.withLockUnchecked { $0.isBuiltInMicActive }
 
-    if !bluetoothConnected {
+    if !phoneMicActive {
       attemptAudioReset()
     }
   }
@@ -277,18 +272,18 @@ final class AudioInputHandler: Sendable {
     }
     engine.inputNode.removeTap(onBus: 0)
 
-    configureBluetooth()
+    configurePhoneMic()
 
     if wasListening {
       startListening()
     }
   }
 
-  private func updateBluetoothStatus() {
+  private func updateMicStatus() {
     let audioSession = AVAudioSession.sharedInstance()
-    let inputPort = audioSession.currentRoute.inputs.first(where: { $0.portType == .bluetoothHFP })
+    let inputPort = audioSession.currentRoute.inputs.first(where: { $0.portType == .builtInMic })
 
-    state.withLockUnchecked { $0.isBluetoothConnected = inputPort != nil }
+    state.withLockUnchecked { $0.isBuiltInMicActive = inputPort != nil }
   }
 
   private func notifyGlassesAudioUnavailable() {
@@ -296,40 +291,38 @@ final class AudioInputHandler: Sendable {
     callback?()
   }
 
-  private func configureBluetooth() {
+  private func configurePhoneMic() {
     let audioSession = AVAudioSession.sharedInstance()
     do {
-      try audioSession.setCategory(.playAndRecord, mode: .videoRecording, options: [.allowBluetoothHFP, .mixWithOthers])
+      try audioSession.setCategory(.playAndRecord, mode: .videoRecording, options: [.mixWithOthers])
       try audioSession.setActive(true)
-      // Force the glasses' Bluetooth HFP mic as the input so recorded audio comes from the
-      // glasses, never the phone. `.allowBluetoothHFP` is what surfaces the HFP input here.
-      if let glassesInput = audioSession.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) {
-        try audioSession.setPreferredInput(glassesInput)
+      // Select the built-in phone mic; do not enable the Bluetooth HFP route.
+      if let phoneInput = audioSession.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+        try audioSession.setPreferredInput(phoneInput)
       }
     } catch {
       Self.logger.error("Failed to configure audio session: \(error.localizedDescription)")
-      state.withLockUnchecked { $0.isBluetoothConnected = false }
+      state.withLockUnchecked { $0.isBuiltInMicActive = false }
       notifyGlassesAudioUnavailable()
       return
     }
 
-    // Capture only when the glasses HFP mic is the active input. If it isn't, install no tap
-    // and record video-only — the phone mic is never used, even as a fallback.
-    let glassesActive = audioSession.currentRoute.inputs.contains { $0.portType == .bluetoothHFP }
+    // Capture only with the built-in microphone; otherwise use video-only.
+    let phoneMicActive = audioSession.currentRoute.inputs.contains { $0.portType == .builtInMic }
 
     // Snapshot under the lock, then install the tap outside it — installTap can fire
     // the callback synchronously, re-entering the lock and deadlocking.
     let inputNode = state.withLockUnchecked { state -> AVAudioInputNode in
-      state.isBluetoothConnected = glassesActive
+      state.isBuiltInMicActive = phoneMicActive
       return state.audioEngine.inputNode
     }
     let callback = state.withLockUnchecked { $0.onAudioBuffer }
 
-    if glassesActive, let callback {
+    if phoneMicActive, let callback {
       setupAudioEngineTap(inputNode: inputNode, onAudioBuffer: callback)
     }
-    if !glassesActive {
-      // No glasses HFP mic → recording video-only; tell the app so it can reflect mic-off.
+    if !phoneMicActive {
+      // No phone mic: notify the UI that audio is unavailable.
       notifyGlassesAudioUnavailable()
     }
   }
@@ -355,7 +348,9 @@ final class AudioInputHandler: Sendable {
       guard let channelData = buffer.floatChannelData?[0] else { return }
       let frameCount = Int(buffer.frameLength)
       let audioData = Array(UnsafeBufferPointer(start: channelData, count: frameCount))
-      let bufferFormat = buffer.format.streamDescription.pointee
+      // Only the first channel was copied; describe it as mono float PCM.
+      guard let mono = AVAudioFormat(standardFormatWithSampleRate: buffer.format.sampleRate, channels: 1) else { return }
+      let bufferFormat = mono.streamDescription.pointee
 
       onAudioBuffer(audioData, frameCount, bufferFormat)
     }
