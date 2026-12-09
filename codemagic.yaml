@@ -1,22 +1,21 @@
 workflows:
-  meta-recorder-bluetooth:
-    name: Meta Recorder - Recording v2
+  meta-recorder-wifi:
+    name: Meta Recorder - Wi-Fi diagnostics
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
       xcode: "26.4"
     scripts:
-      - name: Configure Bluetooth Classic transport
+      - name: Validate Wi-Fi configuration
         script: |
           set -euo pipefail
           PLIST=samples/CameraAccess/CameraAccess/Info.plist
           ENT=samples/CameraAccess/CameraAccess/CameraAccess.entitlements
-          /usr/libexec/PlistBuddy -c 'Add :UIBackgroundModes: string external-accessory' "$PLIST"
-          /usr/libexec/PlistBuddy -c 'Add :UISupportedExternalAccessoryProtocols array' "$PLIST"
-          /usr/libexec/PlistBuddy -c 'Add :UISupportedExternalAccessoryProtocols:0 string com.meta.ar.wearable' "$PLIST"
-          /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.networking.HotspotConfiguration' "$ENT"
-          /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.networking.wifi-info' "$ENT"
           plutil -lint "$PLIST" "$ENT"
+          /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Print :NSBonjourServices' "$PLIST"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.networking.HotspotConfiguration' "$ENT")" = true
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.networking.wifi-info' "$ENT")" = true
       - name: Build CameraAccess for iPhone
         script: |
           set -euo pipefail
@@ -42,7 +41,7 @@ workflows:
           mkdir -p dist/Payload
           ditto "$APP" dist/Payload/CameraAccess.app
           APP="$CM_BUILD_DIR/dist/Payload/CameraAccess.app"
-          # Bluetooth test does not request Wi-Fi capabilities.
+          # Request Wi-Fi capabilities; final signing must preserve them.
           ENTITLEMENTS="$CM_BUILD_DIR/dist/sideload.entitlements"
           cp samples/CameraAccess/CameraAccess/CameraAccess.entitlements "$ENTITLEMENTS"
           /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$ENTITLEMENTS"
@@ -53,7 +52,8 @@ workflows:
               done
           fi
           codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP"
+          codesign -d --entitlements :- "$APP"
           cd dist
-          ditto -c -k --keepParent Payload MetaRecorder-v2.ipa
+          ditto -c -k --keepParent Payload MetaRecorder-WiFi.ipa
     artifacts:
-      - dist/MetaRecorder-v2.ipa
+      - dist/MetaRecorder-WiFi.ipa
