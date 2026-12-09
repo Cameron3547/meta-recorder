@@ -10,6 +10,7 @@ import AVFoundation
 import MWDATCamera
 import MWDATCore
 import Observation
+import NetworkExtension
 import Photos
 import SwiftUI
 import UIKit
@@ -198,6 +199,7 @@ final class CameraViewModel {
   isolated deinit {
     deviceMonitorTask?.cancel()
     appLifecycleTask?.cancel()
+    wifiProbeTask?.cancel()
     backgroundStopSuppressionTask?.cancel()
     deviceSession?.stop()
   }
@@ -348,6 +350,7 @@ final class CameraViewModel {
       setupStreamListeners(for: newCamera.stream)
       // Reflect the in-flight request immediately; the observer drives it onward.
       streamState = .starting
+      startWiFiProbe()
       newCamera.stream.start()
     } catch {
       camera = nil
@@ -366,6 +369,64 @@ final class CameraViewModel {
     // Stopping the camera cascades to its stream child and detaches the camera from the
     // session, so streaming can be started again with a fresh `addCamera()`.
     activeCamera.stop()
+  }
+
+  // Inspect the installed profile, not the unsigned CI artifact.
+  // Profile permission does not prove the final binary retained the entitlement.
+  var wifiSigningSummary: String {
+    guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+      let data = try? Data(contentsOf: url),
+      let start = data.range(of: Data("<?xml".utf8)),
+      let end = data.range(of: Data("</plist>".utf8), options: [], in: start.lowerBound..<data.endIndex),
+      let plist = try? PropertyListSerialization.propertyList(
+        from: data.subdata(in: start.lowerBound..<end.upperBound), options: [], format: nil
+      ),
+      let profile = plist as? [String: Any],
+      let entitlements = profile["Entitlements"] as? [String: Any]
+    else {
+      return "Provisioning profile: unavailable or unreadable"
+    }
+    func status(_ key: String) -> String {
+      (entitlements[key] as? Bool) == true ? "allowed" : "missing"
+    }
+    return "Profile hotspot: \(status("com.apple.developer.networking.HotspotConfiguration"))\nProfile Wi-Fi info: \(status("com.apple.developer.networking.wifi-info"))"
+  }
+
+  var wifiNetworkSummary = "Wi-Fi probe: not started"
+  @ObservationIgnored private var wifiProbeTask: Task<Void, Never>?
+
+  // Sample network visibility during negotiation without storing network names.
+  nonisolated private static func currentWiFiName() async -> String? {
+    await withCheckedContinuation { continuation in
+      let completion: @Sendable (NEHotspotNetwork?) -> Void = { network in
+        continuation.resume(returning: network?.ssid)
+      }
+      NEHotspotNetwork.fetchCurrent(completionHandler: completion)
+    }
+  }
+
+  private func startWiFiProbe() {
+    wifiProbeTask?.cancel()
+    wifiNetworkSummary = "Wi-Fi probe: checking"
+    wifiProbeTask = Task { @MainActor [weak self] in
+      var firstName: String?
+      var sawNetwork = false
+      var changedNetwork = false
+      for _ in 0..<18 {
+        if Task.isCancelled { return }
+        let name = await Self.currentWiFiName()
+        if Task.isCancelled { return }
+        if let name {
+          sawNetwork = true
+          if let firstName, firstName != name { changedNetwork = true }
+          if firstName == nil { firstName = name }
+        }
+        guard let self else { return }
+        self.wifiNetworkSummary = "Wi-Fi readable: \(sawNetwork ? "yes" : "not observed")\nNetwork change: \(changedNetwork ? "observed" : "not observed")"
+        if self.streamState == .streaming || self.streamState == .stopped { return }
+        try? await Task.sleep(for: .seconds(2))
+      }
+    }
   }
 
   // MARK: - Capture
@@ -675,7 +736,7 @@ final class CameraViewModel {
     // Same bounded suppression window as `handleSessionError`: hide only the
     // expected teardown noise from an intentional background-driven stop.
     guard !isStoppingForBackground else { return }
-    showError(error.localizedDescription)
+    showError(error.localizedDescription + "\n\n" + wifiSigningSummary + "\n" + wifiNetworkSummary)
   }
 
   private func handlePhotoData(_ data: PhotoData) {
